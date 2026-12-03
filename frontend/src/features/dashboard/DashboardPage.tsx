@@ -25,6 +25,8 @@ interface HomeCounts {
   packingActive: number;
   dispatchReady: number;
   exceptionsOpen: number;
+  clientsTotal: number;
+  billingRunsTotal: number;
 }
 
 export function DashboardPage() {
@@ -54,7 +56,9 @@ export function DashboardPage() {
       apiFetch<{ pagination?: { totalItems?: number } }>(`/api/v1/packing/tasks?warehouseId=${wh}&page=1&pageSize=1`).catch(() => null),
       apiFetch<{ pagination?: { totalItems?: number } }>(`/api/v1/dispatch/shipments?warehouseId=${wh}&page=1&pageSize=1`).catch(() => null),
       apiFetch<{ pagination?: { totalItems?: number } }>(`/api/v1/damage/incidents?warehouseId=${wh}&page=1&pageSize=1`).catch(() => null),
-    ]).then(([inb, put, ord, pck, pak, dsp, dmg]) => {
+      apiFetch<{ pagination?: { totalItems?: number } }>(`/api/v1/clients?warehouseId=${wh}&page=1&pageSize=1`).catch(() => null),
+      apiFetch<{ pagination?: { totalItems?: number } }>(`/api/v1/billing/runs?warehouseId=${wh}&page=1&pageSize=1`).catch(() => null),
+    ]).then(([inb, put, ord, pck, pak, dsp, dmg, cli, bil]) => {
       if (!active) return;
       setCounts({
         inboundOpen: inb?.pagination?.totalItems ?? 0,
@@ -64,6 +68,8 @@ export function DashboardPage() {
         packingActive: pak?.pagination?.totalItems ?? 0,
         dispatchReady: dsp?.pagination?.totalItems ?? 0,
         exceptionsOpen: dmg?.pagination?.totalItems ?? 0,
+        clientsTotal: cli?.pagination?.totalItems ?? 0,
+        billingRunsTotal: bil?.pagination?.totalItems ?? 0,
       });
     });
     return () => {
@@ -99,15 +105,22 @@ export function DashboardPage() {
             ctaTo: '/work',
           };
 
-  const pipelineCards = [
-    { label: 'Inbound', value: counts?.inboundOpen ?? '—', to: '/inbound', icon: ArrowDownToLine, allowed: hasAnyRole(['warehouse_admin', 'warehouse_manager', 'operations_supervisor', 'inventory_controller', 'receiving_operator', 'viewer']) },
-    { label: 'Putaway', value: counts?.putawayPending ?? '—', to: '/putaway', icon: ClipboardCheck, allowed: hasAnyRole(['warehouse_admin', 'warehouse_manager', 'operations_supervisor', 'inventory_controller', 'receiving_operator', 'picking_operator', 'viewer']) },
-    { label: 'Orders', value: counts?.ordersOpen ?? '—', to: '/orders', icon: ListChecks, allowed: hasAnyRole(['warehouse_admin', 'warehouse_manager', 'operations_supervisor', 'inventory_controller', 'finance_manager', 'warehouse_owner', 'viewer']) },
-    { label: 'Picking', value: counts?.pickingActive ?? '—', to: '/picking', icon: PackageCheck, allowed: hasAnyRole(['warehouse_admin', 'warehouse_manager', 'operations_supervisor', 'picking_operator', 'viewer']) },
-    { label: 'Packing', value: counts?.packingActive ?? '—', to: '/packing', icon: PackageOpen, allowed: hasAnyRole(['warehouse_admin', 'warehouse_manager', 'operations_supervisor', 'picking_operator', 'viewer']) },
-    { label: 'Shipping', value: counts?.dispatchReady ?? '—', to: '/dispatch', icon: Truck, allowed: hasAnyRole(['warehouse_admin', 'warehouse_manager', 'operations_supervisor', 'picking_operator', 'viewer']) },
-    { label: 'Exceptions', value: counts?.exceptionsOpen ?? '—', to: '/damage', icon: AlertTriangle, allowed: hasAnyRole(['warehouse_admin', 'warehouse_manager', 'operations_supervisor', 'inventory_controller', 'viewer']) },
-  ].filter((c) => c.allowed);
+  const pipelineCards = isFinance
+    ? [
+        { label: 'Clients', value: counts?.clientsTotal ?? '—', to: '/clients', icon: ListChecks, allowed: true },
+        { label: 'Billing Runs', value: counts?.billingRunsTotal ?? '—', to: '/billing', icon: Receipt, allowed: true },
+        { label: 'Orders', value: counts?.ordersOpen ?? '—', to: '/orders', icon: PackageCheck, allowed: true },
+        { label: 'Reports', value: 'View', to: '/reports', icon: ClipboardCheck, allowed: true },
+      ]
+    : [
+        { label: 'Inbound', value: counts?.inboundOpen ?? '—', to: '/inbound', icon: ArrowDownToLine, allowed: hasAnyRole(['warehouse_admin', 'warehouse_manager', 'operations_supervisor', 'inventory_controller', 'receiving_operator', 'viewer']) },
+        { label: 'Putaway', value: counts?.putawayPending ?? '—', to: '/putaway', icon: ClipboardCheck, allowed: hasAnyRole(['warehouse_admin', 'warehouse_manager', 'operations_supervisor', 'inventory_controller', 'receiving_operator', 'picking_operator', 'viewer']) },
+        { label: 'Orders', value: counts?.ordersOpen ?? '—', to: '/orders', icon: ListChecks, allowed: hasAnyRole(['warehouse_admin', 'warehouse_manager', 'operations_supervisor', 'inventory_controller', 'finance_manager', 'warehouse_owner', 'viewer']) },
+        { label: 'Picking', value: counts?.pickingActive ?? '—', to: '/picking', icon: PackageCheck, allowed: hasAnyRole(['warehouse_admin', 'warehouse_manager', 'operations_supervisor', 'picking_operator', 'viewer']) },
+        { label: 'Packing', value: counts?.packingActive ?? '—', to: '/packing', icon: PackageOpen, allowed: hasAnyRole(['warehouse_admin', 'warehouse_manager', 'operations_supervisor', 'picking_operator', 'viewer']) },
+        { label: 'Shipping', value: counts?.dispatchReady ?? '—', to: '/dispatch', icon: Truck, allowed: hasAnyRole(['warehouse_admin', 'warehouse_manager', 'operations_supervisor', 'picking_operator', 'viewer']) },
+        { label: 'Exceptions', value: counts?.exceptionsOpen ?? '—', to: '/damage', icon: AlertTriangle, allowed: hasAnyRole(['warehouse_admin', 'warehouse_manager', 'operations_supervisor', 'inventory_controller', 'viewer']) },
+      ].filter((c) => c.allowed);
 
   return (
     <AppShell
@@ -143,7 +156,7 @@ export function DashboardPage() {
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 240px))',
                 gap: 'var(--space-3)',
               }}
             >

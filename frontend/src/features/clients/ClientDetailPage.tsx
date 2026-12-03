@@ -343,7 +343,10 @@ export function ClientDetailPage() {
                   },
                   {
                     id: 'approve',
-                    label: 'Approve & Activate',
+                    label:
+                      r.status === 'pending_approval' && r.createdBy === user?.id
+                        ? 'Approve & Activate (Needs another approver)'
+                        : 'Approve & Activate',
                     disabled:
                       !canApprove || r.status !== 'pending_approval' || r.createdBy === user?.id,
                     onSelect: () => void handleContractAction(r, 'approve'),
