@@ -1,0 +1,322 @@
+import { useCallback } from 'react';
+import type { OutboundOrderStatus } from '@ops/contracts';
+import { useAuth } from '../app/AuthContext.js';
+import { getWarehouse, listWarehouses } from '../services/wh01Client.js';
+import { getClient, listClients } from '../services/wh02Client.js';
+import { getProductDetail, listProducts } from '../services/wh03Client.js';
+import { getOrderDetail, listOrders } from '../services/wh08Client.js';
+import {
+  SearchableLookup,
+  type LookupOption,
+  type LookupPageResult,
+} from './SearchableLookup.js';
+
+export interface EntityLookupProps {
+  id?: string | undefined;
+  ariaLabel?: string | undefined;
+  value: string;
+  onChange: (value: string) => void;
+  emptyOptionLabel?: string | undefined;
+  required?: boolean | undefined;
+  disabled?: boolean | undefined;
+}
+
+export interface WarehouseLookupProps extends EntityLookupProps {
+  statusFilter?: 'active' | 'inactive' | undefined;
+}
+
+export interface ClientLookupProps extends EntityLookupProps {
+  statusFilter?: 'active' | 'onboarding' | 'suspended' | 'offboarded' | undefined;
+}
+
+export function WarehouseLookup({
+  id,
+  ariaLabel = 'Warehouse',
+  value,
+  onChange,
+  emptyOptionLabel = 'Select warehouse...',
+  required = false,
+  disabled = false,
+  statusFilter,
+}: WarehouseLookupProps) {
+  const { canAccessWarehouse } = useAuth();
+
+  const fetchPage = useCallback(
+    async ({
+      page,
+      pageSize,
+      search,
+    }: {
+      page: number;
+      pageSize: number;
+      search: string;
+    }): Promise<LookupPageResult> => {
+      const res = await listWarehouses({
+        page,
+        pageSize,
+        ...(search ? { search } : {}),
+        ...(statusFilter ? { status: statusFilter } : {}),
+      });
+      const items = (res.items ?? [])
+        .filter((w) => canAccessWarehouse(w.id))
+        .map((w) => ({
+          value: w.id,
+          label: `${w.code} — ${w.name}`,
+        }));
+      return {
+        items,
+        page: res.pagination?.page ?? page,
+        totalPages: res.pagination?.totalPages ?? 1,
+        totalItems: res.pagination?.totalItems ?? items.length,
+      };
+    },
+    [canAccessWarehouse, statusFilter],
+  );
+
+  const resolveById = useCallback(
+    async (warehouseId: string): Promise<LookupOption | null> => {
+      if (!canAccessWarehouse(warehouseId)) return null;
+      const w = await getWarehouse(warehouseId);
+      return { value: w.id, label: `${w.code} — ${w.name}` };
+    },
+    [canAccessWarehouse],
+  );
+
+  return (
+    <SearchableLookup
+      {...(id !== undefined ? { id } : {})}
+      ariaLabel={ariaLabel}
+      value={value}
+      onChange={onChange}
+      fetchPage={fetchPage}
+      resolveById={resolveById}
+      emptyOptionLabel={emptyOptionLabel}
+      searchPlaceholder="Search warehouse code or name..."
+      required={required}
+      disabled={disabled}
+    />
+  );
+}
+
+export function ClientLookup({
+  id,
+  ariaLabel = 'Client',
+  value,
+  onChange,
+  emptyOptionLabel = 'Select client...',
+  required = false,
+  disabled = false,
+  statusFilter,
+}: ClientLookupProps) {
+  const fetchPage = useCallback(
+    async ({
+      page,
+      pageSize,
+      search,
+    }: {
+      page: number;
+      pageSize: number;
+      search: string;
+    }): Promise<LookupPageResult> => {
+      const res = await listClients({
+        page,
+        pageSize,
+        ...(search ? { search } : {}),
+        ...(statusFilter ? { status: statusFilter } : {}),
+      });
+      const items = (res.items ?? []).map((c) => ({
+        value: c.id,
+        label: `${c.code} — ${c.displayName}`,
+      }));
+      return {
+        items,
+        page: res.pagination?.page ?? page,
+        totalPages: res.pagination?.totalPages ?? 1,
+        totalItems: res.pagination?.totalItems ?? items.length,
+      };
+    },
+    [statusFilter],
+  );
+
+  const resolveById = useCallback(async (clientId: string): Promise<LookupOption | null> => {
+    const c = await getClient(clientId);
+    return { value: c.id, label: `${c.code} — ${c.displayName}` };
+  }, []);
+
+  return (
+    <SearchableLookup
+      {...(id !== undefined ? { id } : {})}
+      ariaLabel={ariaLabel}
+      value={value}
+      onChange={onChange}
+      fetchPage={fetchPage}
+      resolveById={resolveById}
+      emptyOptionLabel={emptyOptionLabel}
+      searchPlaceholder="Search client code or name..."
+      required={required}
+      disabled={disabled}
+    />
+  );
+}
+
+export interface ProductLookupProps extends EntityLookupProps {
+  clientId?: string | undefined;
+  statusFilter?: 'draft' | 'active' | 'discontinued' | undefined;
+  searchPlaceholder?: string | undefined;
+}
+
+export function ProductLookup({
+  id,
+  ariaLabel = 'Product',
+  value,
+  onChange,
+  emptyOptionLabel = 'Select product / SKU...',
+  searchPlaceholder = 'Search SKU code or product name...',
+  required = false,
+  disabled = false,
+  clientId,
+  statusFilter = 'active',
+}: ProductLookupProps) {
+  const fetchPage = useCallback(
+    async ({
+      page,
+      pageSize,
+      search,
+    }: {
+      page: number;
+      pageSize: number;
+      search: string;
+    }): Promise<LookupPageResult> => {
+      const res = await listProducts({
+        page,
+        pageSize,
+        ...(search ? { search } : {}),
+        ...(clientId ? { clientId } : {}),
+        ...(statusFilter ? { status: statusFilter } : {}),
+      });
+      const items = (res.items ?? []).map((p) => ({
+        value: p.id,
+        label: `${p.skuCode} — ${p.name}`,
+      }));
+      return {
+        items,
+        page: res.pagination?.page ?? page,
+        totalPages: res.pagination?.totalPages ?? 1,
+        totalItems: res.pagination?.totalItems ?? items.length,
+      };
+    },
+    [clientId, statusFilter],
+  );
+
+  const resolveById = useCallback(async (productId: string): Promise<LookupOption | null> => {
+    try {
+      const p = await getProductDetail(productId);
+      return { value: p.id, label: `${p.skuCode} — ${p.name}` };
+    } catch {
+      return null;
+    }
+  }, []);
+
+  return (
+    <SearchableLookup
+      {...(id !== undefined ? { id } : {})}
+      ariaLabel={ariaLabel}
+      value={value}
+      onChange={onChange}
+      fetchPage={fetchPage}
+      resolveById={resolveById}
+      emptyOptionLabel={emptyOptionLabel}
+      searchPlaceholder={searchPlaceholder}
+      required={required}
+      disabled={disabled}
+    />
+  );
+}
+
+export interface OrderLookupProps extends EntityLookupProps {
+  warehouseId?: string | undefined;
+  clientId?: string | undefined;
+  statusFilter?: OutboundOrderStatus | undefined;
+  searchPlaceholder?: string | undefined;
+}
+
+export function OrderLookup({
+  id,
+  ariaLabel = 'Outbound Order',
+  value,
+  onChange,
+  emptyOptionLabel = 'Select outbound order...',
+  searchPlaceholder = 'Search order # or reference...',
+  required = false,
+  disabled = false,
+  warehouseId,
+  clientId,
+  statusFilter,
+}: OrderLookupProps) {
+  const { canAccessWarehouse } = useAuth();
+
+  const fetchPage = useCallback(
+    async ({
+      page,
+      pageSize,
+      search,
+    }: {
+      page: number;
+      pageSize: number;
+      search: string;
+    }): Promise<LookupPageResult> => {
+      const res = await listOrders({
+        page,
+        pageSize,
+        ...(search ? { search } : {}),
+        ...(warehouseId ? { warehouseId } : {}),
+        ...(clientId ? { clientId } : {}),
+        ...(statusFilter ? { status: statusFilter } : {}),
+      });
+      const items = (res.items ?? [])
+        .filter((o) => canAccessWarehouse(o.warehouseId))
+        .map((o) => ({
+          value: o.id,
+          label: `${o.orderNumber} — ${o.orderReference} (${o.status})`,
+        }));
+      return {
+        items,
+        page: res.pagination?.page ?? page,
+        totalPages: res.pagination?.totalPages ?? 1,
+        totalItems: res.pagination?.totalItems ?? items.length,
+      };
+    },
+    [canAccessWarehouse, warehouseId, clientId, statusFilter],
+  );
+
+  const resolveById = useCallback(
+    async (orderId: string): Promise<LookupOption | null> => {
+      try {
+        const detail = await getOrderDetail(orderId);
+        if (!canAccessWarehouse(detail.order.warehouseId)) return null;
+        return {
+          value: detail.order.id,
+          label: `${detail.order.orderNumber} — ${detail.order.orderReference} (${detail.order.status})`,
+        };
+      } catch {
+        return null;
+      }
+    },
+    [canAccessWarehouse],
+  );
+
+  return (
+    <SearchableLookup
+      {...(id !== undefined ? { id } : {})}
+      ariaLabel={ariaLabel}
+      value={value}
+      onChange={onChange}
+      fetchPage={fetchPage}
+      resolveById={resolveById}
+      emptyOptionLabel={emptyOptionLabel}
+      searchPlaceholder={searchPlaceholder}
+      required={required}
+      disabled={disabled}
+    />
+  );
+}

@@ -1,0 +1,35 @@
+{
+  "name": "warehouse-ops-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Warehouse Management, Operations Intelligence & Supply Chain Platform — Phase 0 Foundation",
+  "workspaces": [
+    "frontend",
+    "scan-web",
+    "backend",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n backend,frontend -c blue,green \"npm run dev --workspace=@ops/api\" \"npm run dev --workspace=@ops/web\"",
+    "dev:backend": "npm run dev --workspace=@ops/api",
+    "dev:frontend": "npm run dev --workspace=@ops/web",
+    "dev:scan": "npm run dev --workspace=@ops/scan-web",
+    "build": "npm run build --workspace=@ops/contracts && npm run build --workspace=@ops/ui && npm run build --workspace=@ops/api && npm run build --workspace=@ops/web && npm run build --workspace=@ops/scan-web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,json,css,md}\"",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,css,md}\"",
+    "test": "npm run test --workspaces --if-present"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.21.0",
+    "concurrently": "^9.1.2",
+    "eslint": "^9.21.0",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "globals": "^15.15.0",
+    "prettier": "^3.5.2",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.24.1",
+    "vitest": "^3.0.7"
+  }
+}

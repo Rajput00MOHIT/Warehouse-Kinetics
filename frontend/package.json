@@ -1,0 +1,39 @@
+{
+  "name": "@ops/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json && vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:e2e:qa02": "node e2e/qa02-m00-wh01-03.e2e.mjs",
+    "test:e2e:qa02:gaps": "node e2e/qa02-gaps.e2e.mjs",
+    "test:e2e:qa03": "node e2e/qa03-wh06-08.e2e.mjs",
+    "test:e2e:qa04": "node e2e/qa04-wh10-15.e2e.mjs",
+    "test:e2e:qa05": "node e2e/qa05-lifecycle.e2e.mjs",
+    "test:e2e:plat01": "node e2e/plat01-lookup.e2e.mjs",
+    "test:e2e:plat02": "node e2e/plat02-integrations.e2e.mjs"
+  },
+  "dependencies": {
+    "@ops/contracts": "*",
+    "@ops/ui": "*",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-router-dom": "^7.2.0"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.2.0",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "jsdom": "^26.0.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.7"
+  }
+}
