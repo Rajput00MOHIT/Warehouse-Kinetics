@@ -52,7 +52,8 @@ import {
   type StatusTone,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
-import { WarehouseLookup } from '../../components/EntityLookups.js';
+import { useWarehouse } from '../../app/WarehouseContext.js';
+import { LocationLookup, ProductLookup, WarehouseLookup } from '../../components/EntityLookups.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import {
   createLabelTemplate,
@@ -113,14 +114,21 @@ function getEntityTone(type: LabelEntityType): StatusTone {
 
 export function LabelsWorkspacePage() {
   const { user, hasAnyRole } = useAuth();
+  const { selectedWarehouseId } = useWarehouse();
   const { pushToast } = useToast();
 
   const canManage = hasAnyRole(LABEL_MANAGE_ROLES);
   const canExecute = hasAnyRole(LABEL_EXECUTE_ROLES);
 
   const [warehouseId, setWarehouseId] = useState<string>(
-    user?.warehouseIds?.[0] || '',
+    user?.warehouseIds?.[0] || selectedWarehouseId || '',
   );
+
+  useEffect(() => {
+    if (!warehouseId && selectedWarehouseId) {
+      setWarehouseId(selectedWarehouseId);
+    }
+  }, [warehouseId, selectedWarehouseId]);
 
   const [activeTab, setActiveTab] = useState<'generator' | 'history' | 'templates'>('generator');
   const [loading, setLoading] = useState<boolean>(true);
@@ -280,18 +288,18 @@ export function LabelsWorkspacePage() {
         isReprint: false,
       });
 
-      setGeneratedLabel(res.generated);
+      setGeneratedLabel(res.label);
       pushToast({
         tone: 'success',
         title: 'Label Printed',
-        description: `Successfully logged print job for ${res.log.entityReference} (${res.log.copies} copies)`,
+        description: `Successfully logged print job for ${res.printLog.entityReference} (${res.printLog.copies} copies)`,
       });
 
       // If browser printable format, trigger print window
-      if (res.generated.htmlPayload && genFormat === 'html') {
+      if (res.label.htmlPayload && genFormat === 'html') {
         const printWin = window.open('', '_blank');
         if (printWin) {
-          printWin.document.write(res.generated.htmlPayload);
+          printWin.document.write(res.label.htmlPayload);
           printWin.document.close();
           printWin.focus();
           printWin.print();
@@ -332,7 +340,7 @@ export function LabelsWorkspacePage() {
       pushToast({
         tone: 'success',
         title: 'Reprint Executed',
-        description: `Successfully recorded reprint for ${res.log.entityReference} (Reason: ${reprintReason})`,
+        description: `Successfully recorded reprint for ${res.printLog.entityReference} (Reason: ${reprintReason})`,
       });
 
       setIsReprintDrawerOpen(false);
@@ -765,37 +773,52 @@ export function LabelsWorkspacePage() {
                     id="gen-entity-id"
                     label={
                       genEntityType === 'location'
-                        ? 'Location Code or UUID'
+                        ? 'Location'
                         : genEntityType === 'product'
-                        ? 'SKU Code or UUID'
+                        ? 'Product / SKU'
                         : genEntityType === 'package'
                         ? 'Package / LPN / Tracking #'
                         : genEntityType === 'equipment'
-                        ? 'Asset Tag or UUID'
-                        : 'Gate Pass Number or UUID'
+                        ? 'Asset Tag'
+                        : 'Gate Pass Number'
                     }
-                    helperText="Input the reference identifier to resolve barcodes & metadata"
+                    helperText="Select or enter the item to generate its barcode and label preview."
                     required
                   >
-                    <Input
-                      id="gen-entity-id"
-                      placeholder={
-                        genEntityType === 'location'
-                          ? 'e.g. A01-01-01'
-                          : genEntityType === 'product'
-                          ? 'e.g. SKU-10023'
-                          : genEntityType === 'package'
-                          ? 'e.g. PKG-20261130-01'
-                          : genEntityType === 'equipment'
-                          ? 'e.g. FL-001'
-                          : 'e.g. GP-2026-0001'
-                      }
-                      value={genEntityId}
-                      onChange={(e) => setGenEntityId(e.target.value)}
-                    />
+                    {genEntityType === 'location' && warehouseId ? (
+                      <LocationLookup
+                        id="gen-entity-id"
+                        warehouseId={warehouseId}
+                        value={genEntityId}
+                        onChange={setGenEntityId}
+                        emptyOptionLabel="Select location..."
+                      />
+                    ) : genEntityType === 'product' ? (
+                      <ProductLookup
+                        id="gen-entity-id"
+                        value={genEntityId}
+                        onChange={setGenEntityId}
+                        emptyOptionLabel="Select product..."
+                      />
+                    ) : (
+                      <Input
+                        id="gen-entity-id"
+                        placeholder={
+                          genEntityType === 'location'
+                            ? 'e.g. A01-01-01'
+                            : genEntityType === 'package'
+                            ? 'e.g. PKG-20261130-01'
+                            : genEntityType === 'equipment'
+                            ? 'e.g. FL-001'
+                            : 'e.g. GP-2026-0001'
+                        }
+                        value={genEntityId}
+                        onChange={(e) => setGenEntityId(e.target.value)}
+                      />
+                    )}
                   </FormField>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
                     <FormField id="gen-label-size" label="Physical Size">
                       <Select
                         id="gen-label-size"

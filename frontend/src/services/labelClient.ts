@@ -63,8 +63,8 @@ export async function previewLabel(input: GenerateLabelInput): Promise<Generated
 
 export async function printLabel(
   input: PrintLabelInput,
-): Promise<{ success: boolean; log: LabelPrintLog; generated: GeneratedLabel }> {
-  return apiFetch<{ success: boolean; log: LabelPrintLog; generated: GeneratedLabel }>(
+): Promise<{ label: GeneratedLabel; printLog: LabelPrintLog }> {
+  return apiFetch<{ label: GeneratedLabel; printLog: LabelPrintLog }>(
     '/api/v1/labels/print',
     {
       method: 'POST',
@@ -76,8 +76,8 @@ export async function printLabel(
 export async function reprintLabel(
   id: string,
   input: { reprintReason: ReprintReason; copies?: number },
-): Promise<{ success: boolean; log: LabelPrintLog; generated: GeneratedLabel }> {
-  return apiFetch<{ success: boolean; log: LabelPrintLog; generated: GeneratedLabel }>(
+): Promise<{ label: GeneratedLabel; printLog: LabelPrintLog }> {
+  return apiFetch<{ label: GeneratedLabel; printLog: LabelPrintLog }>(
     `/api/v1/labels/reprint/${encodeURIComponent(id)}`,
     {
       method: 'POST',

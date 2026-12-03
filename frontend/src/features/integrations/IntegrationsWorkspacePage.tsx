@@ -229,7 +229,7 @@ export function IntegrationsWorkspacePage() {
             <>
               <Button variant="secondary" size="sm" onClick={handleRunOutboxBatch}>
                 <RotateCw className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                Dispatch Outbox
+                Send pending updates
               </Button>
               <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
                 <Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />
@@ -687,7 +687,7 @@ export function IntegrationsWorkspacePage() {
       {/* DLQ Replay Confirmation */}
       <ConfirmationDialog
         open={Boolean(replayTarget)}
-        title="Replay Dead-Letter Event"
+        title="Retry failed message"
         description={`Re-queue "${replayTarget?.eventType ?? ''}" (${replayTarget?.id ?? ''}) for delivery? Existing idempotency_key is preserved.`}
         confirmLabel="Confirm Replay"
         onCancel={() => setReplayTarget(null)}

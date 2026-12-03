@@ -33,6 +33,7 @@ import {
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
+import { WarehouseLookup } from '../../components/EntityLookups.js';
 import {
   createMovementTask,
   createSlottingRule,
@@ -502,15 +503,14 @@ export function MovementsWorkspacePage() {
         <Card>
           <CardBody>
             <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-              <FormField id="wh-filter" label="Warehouse ID">
-                <Input
+              <FormField id="wh-filter" label="Warehouse">
+                <WarehouseLookup
                   id="wh-filter"
                   value={warehouseFilter}
-                  onChange={(e) => {
-                    setWarehouseFilter(e.target.value);
+                  onChange={(val) => {
+                    setWarehouseFilter(val);
                     setPage(1);
                   }}
-                  placeholder="Filter by Warehouse UUID"
                 />
               </FormField>
               {tab === 'tasks' ? (

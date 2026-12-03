@@ -28,6 +28,7 @@ import {
 } from '@ops/contracts';
 import { ToastProvider } from '@ops/ui';
 import { AuthProvider, useAuth } from './AuthContext.js';
+import { WarehouseProvider } from './WarehouseContext.js';
 import { ErrorBoundary } from './ErrorBoundary.js';
 import { ProtectedRoute } from './ProtectedRoute.js';
 import { LoginPage } from '../features/auth/LoginPage.js';
@@ -102,7 +103,8 @@ export function App() {
     <ErrorBoundary>
       <ToastProvider>
         <AuthProvider>
-          <BrowserRouter>
+          <WarehouseProvider>
+            <BrowserRouter>
             <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -547,7 +549,8 @@ export function App() {
 
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
-          </BrowserRouter>
+            </BrowserRouter>
+          </WarehouseProvider>
         </AuthProvider>
       </ToastProvider>
     </ErrorBoundary>

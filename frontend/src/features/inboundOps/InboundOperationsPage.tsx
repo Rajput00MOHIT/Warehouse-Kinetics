@@ -27,6 +27,7 @@ import {
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
+import { ProductLookup } from '../../components/EntityLookups.js';
 import { ApiClientError } from '../../services/apiClient.js';
 import { listWarehouses } from '../../services/wh01Client.js';
 import {
@@ -580,8 +581,8 @@ export function InboundOperationsPage() {
 
       <Drawer open={qcOpen} onClose={() => setQcOpen(false)} title="Record Inbound QC Inspection">
         <div className="space-y-4">
-          <FormField id="q-prod" label="Product ID (UUID)">
-            <Input id="q-prod" value={qcProductId} onChange={(e) => setQcProductId(e.target.value)} />
+          <FormField id="q-prod" label="Product">
+            <ProductLookup id="q-prod" value={qcProductId} onChange={setQcProductId} />
           </FormField>
           <FormField id="q-type" label="Inspection Type">
             <Select

@@ -456,7 +456,7 @@ export function PutawayWorkspacePage() {
         canExecute && row.remainingUnassignedBaseQty > 0 ? (
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <Button size="sm" variant="primary" onClick={() => void openMaterializeDrawer(row)}>
-              Materialize Task
+              Create Task
             </Button>
           </div>
         ) : null,
@@ -466,7 +466,7 @@ export function PutawayWorkspacePage() {
   return (
     <AppShell
       title="Putaway & Storage"
-      subtitle="Materialize putaway tasks from completed GRNs, claim work, and record physical bin placements."
+      subtitle="Create putaway tasks from completed GRNs, claim work, and record physical bin placements."
       breadcrumbs={[{ label: 'Putaway & Storage' }]}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
@@ -651,7 +651,7 @@ export function PutawayWorkspacePage() {
       {/* Materialize Putaway Task Drawer */}
       <Drawer
         open={materializeTarget !== null}
-        title="Materialize Putaway Task"
+        title="Create Putaway Task"
         onClose={() => setMaterializeTarget(null)}
       >
         {materializeTarget ? (

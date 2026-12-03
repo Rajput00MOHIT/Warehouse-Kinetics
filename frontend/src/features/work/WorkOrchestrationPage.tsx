@@ -516,9 +516,9 @@ export function WorkOrchestrationPage() {
 
   return (
     <AppShell
-      title="Unified Work Orchestration & Labor Dispatch"
-      subtitle="Coordinate picking, wave, replenishment, putaway, packing, movement, and damage work across checked-in warehouse teams."
-      breadcrumbs={[{ label: 'Inbound & Inventory' }, { label: 'Work Orchestration' }]}
+      title="Work Queue"
+      subtitle="Coordinate picking, replenishment, putaway, packing, movement, and damage work across warehouse teams."
+      breadcrumbs={[{ label: 'People' }, { label: 'Work Queue' }]}
       headerActions={
         <div className="flex items-center gap-3">
           <div className="w-56">

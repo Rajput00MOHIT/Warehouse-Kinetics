@@ -302,7 +302,7 @@ describe('Putaway & Storage Workspace (WH-05)', () => {
     expect(screen.getByText('Expiry')).toBeTruthy();
     expect(screen.getByText(/Src: RCV-01/)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: /Materialize Task/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Create Task/i }));
     fireEvent.click(await screen.findByRole('button', { name: /Create Putaway Task/i }));
 
     await waitFor(() => {

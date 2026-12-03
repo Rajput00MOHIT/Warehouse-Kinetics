@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowDownToLine,
@@ -7,6 +8,7 @@ import {
   ClipboardCheck,
   PackageCheck,
   PackageOpen,
+  Play,
   RotateCcw,
 } from 'lucide-react';
 import {
@@ -21,9 +23,10 @@ import {
   WH12_EXECUTE_ROLES,
   type Role,
 } from '@ops/contracts';
-import { Alert, EmptyState } from '@ops/ui';
+import { Alert, Button, EmptyState } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
 import { ScanShell } from '../../layouts/ScanShell.js';
+import { apiFetch } from '../../services/apiClient.js';
 
 interface WorkflowTile {
   to: string;
@@ -128,12 +131,72 @@ const WORKFLOW_TILES: WorkflowTile[] = [
 export function ScanHubPage() {
   const { user, hasAnyRole } = useAuth();
   const visibleTiles = WORKFLOW_TILES.filter((tile) => hasAnyRole(tile.allowedRoles));
+  const [nextTask, setNextTask] = useState<{
+    id: string;
+    taskType?: string;
+    title?: string;
+    referenceNumber?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    apiFetch<{ items?: Array<{ id: string; taskType?: string; title?: string; referenceNumber?: string }> }>(
+      '/api/v1/work/tasks?page=1&pageSize=1',
+    )
+      .then((res) => {
+        if (active && res?.items?.[0]) setNextTask(res.items[0]);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  const nextTaskRoute = nextTask?.taskType?.includes('pick')
+    ? '/picking'
+    : nextTask?.taskType?.includes('pack')
+      ? '/packing'
+      : nextTask?.taskType?.includes('putaway')
+        ? '/putaway'
+        : nextTask?.taskType?.includes('receiv')
+          ? '/receiving'
+          : (visibleTiles[0]?.to ?? '/receiving');
 
   return (
     <ScanShell
       title="Operator Scan Hub"
       {...(user ? { subtitle: `${user.fullName} · ${user.roles.join(', ')}` } : {})}
     >
+      {visibleTiles.length > 0 && (
+        <div
+          style={{
+            padding: 'var(--space-3)',
+            borderRadius: 'var(--radius-md)',
+            border: '1px solid var(--color-primary)',
+            backgroundColor: 'var(--color-surface)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 'var(--space-3)',
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
+              {nextTask ? `Next Task: ${nextTask.referenceNumber ?? nextTask.title ?? 'Assigned Work'}` : 'Ready for Floor Work'}
+            </div>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
+              {nextTask ? 'Tap to jump directly into your next queued task.' : 'Start your primary shift workflow or choose a tile below.'}
+            </div>
+          </div>
+          <Link to={nextTaskRoute} style={{ textDecoration: 'none', flexShrink: 0 }}>
+            <Button variant="primary" size="sm" leftIcon={<Play size={14} />}>
+              Start Next Task
+            </Button>
+          </Link>
+        </div>
+      )}
+
       <Alert tone="info">
         Select a floor workflow below. Hardware keyboard-wedge scanners and manual barcode entry are
         enabled.

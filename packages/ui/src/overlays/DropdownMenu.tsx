@@ -38,6 +38,8 @@ export function DropdownMenu({
     position: 'fixed',
     top: 0,
     left: 0,
+    right: 'auto',
+    width: 'max-content',
     visibility: 'hidden',
   });
   const containerRef = useRef<HTMLDivElement>(null);
@@ -68,6 +70,7 @@ export function DropdownMenu({
       top,
       left,
       right: 'auto',
+      width: 'max-content',
       visibility: 'visible',
       zIndex: 1200,
     });

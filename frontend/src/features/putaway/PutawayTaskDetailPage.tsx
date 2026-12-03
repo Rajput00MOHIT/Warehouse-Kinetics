@@ -1279,7 +1279,7 @@ export function PutawayTaskDetailPage() {
               options={[
                 { value: 'reopened', label: 'Reopen Task for Putaway' },
                 { value: 'quarantined', label: 'Move to Quarantine' },
-                { value: 'escalated_to_wh06', label: 'Escalate to WH-06 Reconciliation' },
+                { value: 'escalated_to_wh06', label: 'Send to inventory review' },
                 { value: 'rejected', label: 'Reject Exception' },
               ]}
             />

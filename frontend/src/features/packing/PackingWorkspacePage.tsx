@@ -33,6 +33,7 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { LocationLookup, OrderLookup } from '../../components/EntityLookups.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
 import { listWarehouses } from '../../services/wh01Client.js';
@@ -694,23 +695,27 @@ export function PackingWorkspacePage() {
         title="Materialize Pack Task"
       >
         <p className="mb-3 text-sm text-slate-600">
-          Create a pack task for an outbound order whose WH-09 pick task is completed or short-closed.
+          Create a pack task for an outbound order whose pick task is completed or short-closed.
         </p>
         <form className="space-y-4" onSubmit={(e) => void handleMaterialize(e)}>
           {matError && <Alert tone="danger" title="Validation / API Error">{matError}</Alert>}
-          <FormField id="mat-pack-order-id" label="Outbound Order ID (UUID)" required>
-            <Input
+          <FormField id="mat-pack-order-id" label="Outbound Order" required>
+            <OrderLookup
+              id="mat-pack-order-id"
+              warehouseId={warehouseFilter}
               value={matOrderId}
-              onChange={(e) => setMatOrderId(e.target.value)}
-              placeholder="e.g. 44444444-4444-4444-8444-444444444444"
+              onChange={setMatOrderId}
               required
             />
           </FormField>
-          <FormField id="mat-pack-staging-id" label="Staging Location ID (Optional UUID)">
-            <Input
+          <FormField id="mat-pack-staging-id" label="Staging Location (Optional)">
+            <LocationLookup
+              id="mat-pack-staging-id"
+              warehouseId={warehouseFilter}
+              locationType="staging"
               value={matStagingId}
-              onChange={(e) => setMatStagingId(e.target.value)}
-              placeholder="Leave blank to inherit pick task staging bay"
+              onChange={setMatStagingId}
+              emptyOptionLabel="Inherit from pick task staging bay"
             />
           </FormField>
           <div className="flex justify-end gap-2 pt-2">
@@ -718,7 +723,7 @@ export function PackingWorkspacePage() {
               Cancel
             </Button>
             <Button type="submit" variant="primary" disabled={matSubmitting}>
-              {matSubmitting ? 'Materializing...' : 'Materialize Task'}
+              {matSubmitting ? 'Creating...' : 'Create Pack Task'}
             </Button>
           </div>
         </form>

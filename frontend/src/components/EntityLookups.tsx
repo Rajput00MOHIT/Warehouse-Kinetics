@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
-import type { OutboundOrderStatus } from '@ops/contracts';
+import type { LocationType, OutboundOrderStatus } from '@ops/contracts';
 import { useAuth } from '../app/AuthContext.js';
-import { getWarehouse, listWarehouses } from '../services/wh01Client.js';
+import { getWarehouse, listLocations, listWarehouses } from '../services/wh01Client.js';
 import { getClient, listClients } from '../services/wh02Client.js';
 import { getProductDetail, listProducts } from '../services/wh03Client.js';
 import { getOrderDetail, listOrders } from '../services/wh08Client.js';
@@ -317,6 +317,95 @@ export function OrderLookup({
       searchPlaceholder={searchPlaceholder}
       required={required}
       disabled={disabled}
+    />
+  );
+}
+
+
+export interface LocationLookupProps extends EntityLookupProps {
+  warehouseId: string;
+  locationType?: LocationType | undefined;
+  statusFilter?: 'active' | 'blocked' | 'inactive' | undefined;
+  searchPlaceholder?: string | undefined;
+}
+
+export function LocationLookup({
+  id,
+  ariaLabel = 'Location',
+  value,
+  onChange,
+  emptyOptionLabel = 'Select location...',
+  searchPlaceholder = 'Search location code...',
+  required = false,
+  disabled = false,
+  warehouseId,
+  locationType,
+  statusFilter = 'active',
+}: LocationLookupProps) {
+  const fetchPage = useCallback(
+    async ({
+      page,
+      pageSize,
+      search,
+    }: {
+      page: number;
+      pageSize: number;
+      search: string;
+    }): Promise<LookupPageResult> => {
+      if (!warehouseId) {
+        return { items: [], page: 1, totalPages: 1, totalItems: 0 };
+      }
+      const res = await listLocations(warehouseId, {
+        page,
+        pageSize,
+        ...(search ? { search } : {}),
+        ...(locationType ? { locationType } : {}),
+        ...(statusFilter ? { status: statusFilter } : {}),
+      });
+      const items = (res.items ?? []).map((l) => ({
+        value: l.id,
+        label: `${l.locationCode} (${l.locationType})`,
+      }));
+      return {
+        items,
+        page: res.pagination?.page ?? page,
+        totalPages: res.pagination?.totalPages ?? 1,
+        totalItems: res.pagination?.totalItems ?? items.length,
+      };
+    },
+    [warehouseId, locationType, statusFilter],
+  );
+
+  const resolveById = useCallback(
+    async (locationId: string): Promise<LookupOption | null> => {
+      if (!warehouseId) return null;
+      try {
+        const res = await listLocations(warehouseId, { page: 1, pageSize: 100 });
+        const loc = (res.items ?? []).find((l) => l.id === locationId);
+        if (!loc) return null;
+        return {
+          value: loc.id,
+          label: `${loc.locationCode} (${loc.locationType})`,
+        };
+      } catch {
+        return null;
+      }
+    },
+    [warehouseId],
+  );
+
+  return (
+    <SearchableLookup
+      {...(id !== undefined ? { id } : {})}
+      ariaLabel={ariaLabel}
+      value={value}
+      onChange={onChange}
+      fetchPage={fetchPage}
+      resolveById={resolveById}
+      emptyOptionLabel={emptyOptionLabel}
+      searchPlaceholder={searchPlaceholder}
+      required={required}
+      disabled={disabled || !warehouseId}
     />
   );
 }

@@ -25,6 +25,7 @@ import {
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
+import { ProductLookup } from '../../components/EntityLookups.js';
 import { ApiClientError } from '../../services/apiClient.js';
 import { listWarehouses } from '../../services/wh01Client.js';
 import {
@@ -490,12 +491,8 @@ export function CapacityEnvironmentalPage() {
               ]}
             />
           </FormField>
-          <FormField id="cmp-prod" label="Product ID (UUID)">
-            <Input
-              id="cmp-prod"
-              value={compatProdId}
-              onChange={(e) => setCompatProdId(e.target.value)}
-            />
+          <FormField id="cmp-prod" label="Product">
+            <ProductLookup id="cmp-prod" value={compatProdId} onChange={setCompatProdId} />
           </FormField>
           <FormField id="cmp-qty" label="Quantity (Base UOM)">
             <Input

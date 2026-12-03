@@ -53,53 +53,53 @@ describe('RBAC-01 Navigation & Route Guards', () => {
     cleanup();
   });
 
-  it('shows Putaway, Movements, Picking, Packing, and Dispatch to picking_operator (hides Warehouses, Clients, Products, Inbound, Inventory, Orders)', () => {
+  it('shows Putaway, Movements, Picking, Packing, and Shipping to picking_operator (hides Warehouses, Clients, Products, Receiving, Stock, Orders)', () => {
     renderShellWithRole('picking_operator');
-    expect(screen.getByText('Putaway & Storage')).toBeTruthy();
-    expect(screen.getByText('Movements & Replenishment')).toBeTruthy();
-    expect(screen.getByText('Picking Execution')).toBeTruthy();
-    expect(screen.getByText('Packing & Cartonization')).toBeTruthy();
-    expect(screen.getByText('Dispatch & Shipping')).toBeTruthy();
-    expect(screen.queryByText('Warehouse & Location Management')).toBeNull();
-    expect(screen.queryByText('Client & Contract Management')).toBeNull();
-    expect(screen.queryByText('Product & Master Data')).toBeNull();
-    expect(screen.queryByText('Inbound & Receiving')).toBeNull();
-    expect(screen.queryByText('Inventory Control')).toBeNull();
-    expect(screen.queryByText('Order & Fulfillment')).toBeNull();
+    expect(screen.getByText('Putaway')).toBeTruthy();
+    expect(screen.getByText('Movements')).toBeTruthy();
+    expect(screen.getByText('Picking')).toBeTruthy();
+    expect(screen.getByText('Packing')).toBeTruthy();
+    expect(screen.getByText('Shipping')).toBeTruthy();
+    expect(screen.queryByText('Warehouses')).toBeNull();
+    expect(screen.queryByText('Clients')).toBeNull();
+    expect(screen.queryByText('Products')).toBeNull();
+    expect(screen.queryByText('Receiving')).toBeNull();
+    expect(screen.queryByText('Stock')).toBeNull();
+    expect(screen.queryByText('Orders')).toBeNull();
   });
 
-  it('shows only Inbound, Putaway, and Movements to receiving_operator', () => {
+  it('shows only Receiving, Putaway, and Movements to receiving_operator', () => {
     renderShellWithRole('receiving_operator');
-    expect(screen.getByText('Inbound & Receiving')).toBeTruthy();
-    expect(screen.getByText('Putaway & Storage')).toBeTruthy();
-    expect(screen.getByText('Movements & Replenishment')).toBeTruthy();
-    expect(screen.queryByText('Warehouse & Location Management')).toBeNull();
-    expect(screen.queryByText('Inventory Control')).toBeNull();
-    expect(screen.queryByText('Order & Fulfillment')).toBeNull();
-    expect(screen.queryByText('Packing & Cartonization')).toBeNull();
-    expect(screen.queryByText('Dispatch & Shipping')).toBeNull();
+    expect(screen.getByText('Receiving')).toBeTruthy();
+    expect(screen.getByText('Putaway')).toBeTruthy();
+    expect(screen.getByText('Movements')).toBeTruthy();
+    expect(screen.queryByText('Warehouses')).toBeNull();
+    expect(screen.queryByText('Stock')).toBeNull();
+    expect(screen.queryByText('Orders')).toBeNull();
+    expect(screen.queryByText('Packing')).toBeNull();
+    expect(screen.queryByText('Shipping')).toBeNull();
   });
 
-  it('shows Clients, Inventory, and Order & Fulfillment to finance_manager (hides Movements)', () => {
+  it('shows Clients, Stock, and Orders to finance_manager (hides Movements)', () => {
     renderShellWithRole('finance_manager');
-    expect(screen.getByText('Client & Contract Management')).toBeTruthy();
-    expect(screen.getByText('Inventory Control')).toBeTruthy();
-    expect(screen.getByText('Order & Fulfillment')).toBeTruthy();
-    expect(screen.queryByText('Warehouse & Location Management')).toBeNull();
-    expect(screen.queryByText('Inbound & Receiving')).toBeNull();
-    expect(screen.queryByText('Putaway & Storage')).toBeNull();
-    expect(screen.queryByText('Movements & Replenishment')).toBeNull();
+    expect(screen.getByText('Clients')).toBeTruthy();
+    expect(screen.getByText('Stock')).toBeTruthy();
+    expect(screen.getByText('Orders')).toBeTruthy();
+    expect(screen.queryByText('Warehouses')).toBeNull();
+    expect(screen.queryByText('Receiving')).toBeNull();
+    expect(screen.queryByText('Putaway')).toBeNull();
+    expect(screen.queryByText('Movements')).toBeNull();
   });
 
-  it('shows Products, Inbound, Putaway, Inventory, and Order & Fulfillment to inventory_controller (hides Warehouses & Clients)', () => {
+  it('shows Products, Receiving, Putaway, Stock, and Orders to inventory_controller (hides Warehouses & Clients)', () => {
     renderShellWithRole('inventory_controller');
-    expect(screen.getByText('Product & Master Data')).toBeTruthy();
-    expect(screen.getByText('Inbound & Receiving')).toBeTruthy();
-    expect(screen.getByText('Putaway & Storage')).toBeTruthy();
-    expect(screen.getByText('Inventory Control')).toBeTruthy();
-    expect(screen.getByText('Order & Fulfillment')).toBeTruthy();
-    expect(screen.queryByText('Warehouse & Location Management')).toBeNull();
-    expect(screen.queryByText('Client & Contract Management')).toBeNull();
+    expect(screen.getByText('Products')).toBeTruthy();
+    expect(screen.getByText('Receiving')).toBeTruthy();
+    expect(screen.getByText('Putaway')).toBeTruthy();
+    expect(screen.getByText('Stock')).toBeTruthy();
+    expect(screen.getByText('Orders')).toBeTruthy();
+    expect(screen.queryByText('Warehouses')).toBeNull();
+    expect(screen.queryByText('Clients')).toBeNull();
   });
 
   it('denies non-admin access to /dev tools and denies operator access to /warehouses & /inventory', () => {

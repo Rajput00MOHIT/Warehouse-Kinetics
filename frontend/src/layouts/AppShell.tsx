@@ -1,17 +1,25 @@
-import { useState, type ReactNode } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
+  Archive,
   ArrowDownToLine,
   ArrowLeftRight,
   BarChart3,
+  Bell,
   Boxes,
   Building2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   ClipboardList,
-  Layers,
-  LayoutGrid,
+  Clock,
+  Compass,
+  Gauge,
+  Grid3X3,
+  Home,
+  ListChecks,
   LogOut,
   Menu,
   Package,
@@ -19,8 +27,14 @@ import {
   PackageOpen,
   Printer,
   Receipt,
+  RefreshCw,
   RotateCcw,
+  Search,
+  ShieldAlert,
+  SlidersHorizontal,
+  Sparkles,
   Truck,
+  Undo2,
   User,
   Users,
   Warehouse,
@@ -55,6 +69,7 @@ import {
 } from '@ops/contracts';
 import { Breadcrumbs, Button, IconButton, StatusBadge, cn, type BreadcrumbItem } from '@ops/ui';
 import { useAuth } from '../app/AuthContext.js';
+import { useWarehouse } from '../app/WarehouseContext.js';
 
 interface AppShellProps {
   title: string;
@@ -83,188 +98,204 @@ export interface OperationalNavGroup {
 
 export const OPERATIONAL_NAV_GROUPS: OperationalNavGroup[] = [
   {
-    id: 'master-data',
-    label: 'Master Data & Setup',
+    id: 'setup',
+    label: 'Setup',
     items: [
       {
         to: '/warehouses',
-        label: 'Warehouse & Location Management',
+        label: 'Warehouses',
         moduleCode: 'WH-01',
-        description: 'Configure warehouses, zones, aisles, racks, bins, and capacity rules.',
+        description: 'Warehouses, zones, aisles, racks, bins, and capacity rules.',
         icon: Warehouse,
         allowedRoles: WH01_NAV_ROLES,
       },
       {
         to: '/routing',
-        label: 'Spatial & Pick-Path Routing',
+        label: 'Pick Paths',
         moduleCode: 'WH-ROUTE',
-        description: 'Manage location coordinates, pathway graphs, and optimized pick routes.',
-        icon: Warehouse,
+        description: 'Location coordinates, pathway graphs, and optimized pick routes.',
+        icon: Compass,
         allowedRoles: WH01_NAV_ROLES,
       },
       {
         to: '/clients',
-        label: 'Client & Contract Management',
+        label: 'Clients',
         moduleCode: 'WH-02',
-        description: 'Manage 3PL clients, warehouse allocations, and commercial contracts.',
+        description: '3PL clients, warehouse allocations, and commercial contracts.',
         icon: Building2,
         allowedRoles: WH02_NAV_ROLES,
       },
       {
         to: '/products',
-        label: 'Product & Master Data',
+        label: 'Products',
         moduleCode: 'WH-03',
-        description: 'Maintain client SKUs, packaging UOMs, barcodes, and CSV imports.',
+        description: 'Client SKUs, packaging UOMs, barcodes, media, and CSV imports.',
         icon: Package,
         allowedRoles: WH03_NAV_ROLES,
-      },
-      {
-        to: '/users',
-        label: 'Employee & Access Management',
-        moduleCode: 'WH-USERS',
-        description: 'Manage internal employees, canonical roles, warehouse scopes, and invitations.',
-        icon: Users,
-        allowedRoles: USER_NAV_ROLES,
       },
     ],
   },
   {
-    id: 'inbound-inventory',
-    label: 'Inbound & Inventory',
+    id: 'inbound',
+    label: 'Inbound',
     items: [
       {
-        to: '/gate',
-        label: 'Gate & Yard Management',
-        moduleCode: 'WH-GATE',
-        description: 'Vehicle check-in, dock scheduling, live yard occupancy, and dwell-time monitoring.',
-        icon: Truck,
-        allowedRoles: GATE_NAV_ROLES,
-      },
-      {
-        to: '/labour',
-        label: 'Labour & Shift Management',
-        moduleCode: 'WH-LABOUR',
-        description: 'Workforce directory, shift scheduling, live attendance roster, and task productivity.',
-        icon: Users,
-        allowedRoles: LABOUR_NAV_ROLES,
-      },
-      {
-        to: '/equipment',
-        label: 'Equipment & Asset Management',
-        moduleCode: 'WH-EQUIP',
-        description: 'MHE registry, operator checkouts, pre-shift safety checklists, and maintenance logs.',
-        icon: Wrench,
-        allowedRoles: EQUIPMENT_NAV_ROLES,
-      },
-      {
-        to: '/labels',
-        label: 'Labels & Printing',
-        moduleCode: 'WH-LABEL',
-        description: 'Industrial barcode, QR-code, and ZPL II label generation, print previews, and audit reprinting.',
-        icon: Printer,
-        allowedRoles: LABEL_NAV_ROLES,
-      },
-      {
         to: '/inbound',
-        label: 'Inbound & Receiving',
+        label: 'Receiving',
         moduleCode: 'WH-04',
-        description: 'Receive inbound ASNs, record GRNs, and resolve receiving discrepancies.',
+        description: 'Inbound orders, arrival check-in, GRN counting, and discrepancies.',
         icon: ArrowDownToLine,
         allowedRoles: WH04_NAV_ROLES,
       },
       {
         to: '/inbound-operations',
-        label: 'Containers, Pallets & QC',
+        label: 'Containers & QC',
         moduleCode: 'WH-INBOUND-OPS',
-        description: 'Container unloading, dock LPN/SSCC palletization, and inbound quality inspections.',
+        description: 'Container unloading, dock palletization, and quality inspections.',
         icon: Boxes,
         allowedRoles: WH04_NAV_ROLES,
       },
       {
+        to: '/cross-docking',
+        label: 'Cross-Dock',
+        moduleCode: 'WH-CROSSDOCK',
+        description: 'Direct inbound-to-outbound staging and allocation.',
+        icon: Sparkles,
+        allowedRoles: WH07_NAV_ROLES,
+      },
+    ],
+  },
+  {
+    id: 'storage',
+    label: 'Storage',
+    items: [
+      {
         to: '/putaway',
-        label: 'Putaway & Storage',
+        label: 'Putaway',
         moduleCode: 'WH-05',
-        description: 'Assign and execute multi-bin putaway tasks from receiving staging.',
-        icon: Boxes,
+        description: 'Assign and execute bin putaway tasks from receiving staging.',
+        icon: Archive,
         allowedRoles: WH05_NAV_ROLES,
       },
       {
+        to: '/slotting',
+        label: 'Slotting',
+        moduleCode: 'WH-SLOT',
+        description: 'Velocity-driven bin slotting analysis and relocations.',
+        icon: SlidersHorizontal,
+        allowedRoles: WH07_NAV_ROLES,
+      },
+      {
+        to: '/capacity-environment',
+        label: 'Capacity',
+        moduleCode: 'WH-CAPACITY',
+        description: 'Volume, weight, and unit utilization plus temperature monitoring.',
+        icon: Gauge,
+        allowedRoles: WH01_NAV_ROLES,
+      },
+    ],
+  },
+  {
+    id: 'inventory',
+    label: 'Inventory',
+    items: [
+      {
         to: '/inventory',
-        label: 'Inventory Control',
+        label: 'Stock',
         moduleCode: 'WH-06',
-        description: 'Inspect stock balances, immutable ledger entries, adjustments, and cycle counts.',
-        icon: Layers,
+        description: 'Stock balances, movement history, and inventory adjustments.',
+        icon: ClipboardList,
         allowedRoles: WH06_NAV_ROLES,
       },
       {
         to: '/count-governance',
-        label: 'Count Governance',
+        label: 'Counts',
         moduleCode: 'WH-COUNT-GOV',
-        description: 'ABC periodic count policies, perpetual triggers, wall-to-wall freezes, and dual-blind verification.',
-        icon: Layers,
+        description: 'Cycle count policies, freezes, blind counts, and variance approvals.',
+        icon: ClipboardCheck,
         allowedRoles: WH06_NAV_ROLES,
-      },
-      {
-        to: '/order-promise',
-        label: 'Order Promise',
-        moduleCode: 'WH-ORDER-PROMISE',
-        description: 'Customer shelf-life eligibility, delivery cutoff prioritization, and capacity-throttled release.',
-        icon: Layers,
-        allowedRoles: WH08_NAV_ROLES,
-      },
-      {
-        to: '/movements',
-        label: 'Movements & Replenishment',
-        moduleCode: 'WH-07',
-        description: 'Manage slotting rules, forward-pick replenishment, and bin transfers.',
-        icon: ArrowLeftRight,
-        allowedRoles: WH07_NAV_ROLES,
-      },
-      {
-        to: '/slotting',
-        label: 'Dynamic Slotting',
-        moduleCode: 'WH-SLOT',
-        description: 'Velocity-driven bin slotting analysis, compatibility checks, and re-slotting execution.',
-        icon: Layers,
-        allowedRoles: WH07_NAV_ROLES,
       },
       {
         to: '/replenishment',
         label: 'Replenishment',
         moduleCode: 'WH-REPLENISH',
-        description: 'Intelligent forward-pick replenishment policies, wave readiness, and reserve-to-pick transfers.',
+        description: 'Forward-pick min/max policies and reserve-to-pick replenishment.',
+        icon: RefreshCw,
+        allowedRoles: WH07_NAV_ROLES,
+      },
+      {
+        to: '/movements',
+        label: 'Movements',
+        moduleCode: 'WH-07',
+        description: 'Bin-to-bin stock transfers and internal movements.',
         icon: ArrowLeftRight,
         allowedRoles: WH07_NAV_ROLES,
       },
+    ],
+  },
+  {
+    id: 'outbound',
+    label: 'Outbound',
+    items: [
       {
-        to: '/work',
-        label: 'Work Orchestration',
-        moduleCode: 'WH-WORK',
-        description: 'Unified work queue, labor eligibility dispatch, dependency tracking, and operator execution.',
-        icon: Layers,
-        allowedRoles: WH07_NAV_ROLES,
+        to: '/orders',
+        label: 'Orders',
+        moduleCode: 'WH-08',
+        description: 'Outbound orders, inventory allocation, and release to picking.',
+        icon: ListChecks,
+        allowedRoles: WH08_NAV_ROLES,
       },
       {
-        to: '/cross-docking',
-        label: 'Cross-Docking',
-        moduleCode: 'WH-CROSSDOCK',
-        description: 'Opportunistic and planned inbound-to-outbound direct staging and allocation.',
-        icon: ArrowLeftRight,
-        allowedRoles: WH07_NAV_ROLES,
+        to: '/order-promise',
+        label: 'Release Rules',
+        moduleCode: 'WH-ORDER-PROMISE',
+        description: 'Shelf-life eligibility, delivery cutoffs, and capacity throttling.',
+        icon: Clock,
+        allowedRoles: WH08_NAV_ROLES,
       },
       {
-        to: '/capacity-environment',
-        label: 'Capacity & Environment',
-        moduleCode: 'WH-CAPACITY',
-        description: 'Usable volume, weight, and unit utilization, compatibility rules, and environmental violations.',
-        icon: Layers,
-        allowedRoles: WH01_NAV_ROLES,
+        to: '/picking',
+        label: 'Picking',
+        moduleCode: 'WH-09',
+        description: 'Waves, pick task assignment, and batch/serial picking.',
+        icon: PackageCheck,
+        allowedRoles: WH09_NAV_ROLES,
       },
+      {
+        to: '/packing',
+        label: 'Packing',
+        moduleCode: 'WH-10',
+        description: 'Pack stations, carton creation, LPN sealing, and holds.',
+        icon: PackageOpen,
+        allowedRoles: WH10_NAV_ROLES,
+      },
+      {
+        to: '/consolidation',
+        label: 'Consolidation',
+        moduleCode: 'WH-CONSOL',
+        description: 'Put-wall order consolidation and 3D cartonization.',
+        icon: Grid3X3,
+        allowedRoles: WH10_NAV_ROLES,
+      },
+      {
+        to: '/dispatch',
+        label: 'Shipping',
+        moduleCode: 'WH-11',
+        description: 'Stage sealed packages, verify loading scans, and dispatch.',
+        icon: Truck,
+        allowedRoles: WH11_NAV_ROLES,
+      },
+    ],
+  },
+  {
+    id: 'exceptions',
+    label: 'Exceptions',
+    items: [
       {
         to: '/returns',
-        label: 'Returns & RMA',
+        label: 'Returns',
         moduleCode: 'WH-12',
-        description: 'Process customer returns, carrier RTOs, inspection grades, and dispositions.',
+        description: 'Customer returns, carrier RTOs, inspection, and disposition.',
         icon: RotateCcw,
         allowedRoles: WH12_NAV_ROLES,
       },
@@ -272,111 +303,127 @@ export const OPERATIONAL_NAV_GROUPS: OperationalNavGroup[] = [
         to: '/supplier-returns',
         label: 'Supplier Returns',
         moduleCode: 'WH-SUPPLIER-RET',
-        description: 'Manage vendor return authorizations, WH-06 ledger write-offs, and debit notes.',
-        icon: RotateCcw,
+        description: 'Vendor return authorizations and debit notes.',
+        icon: Undo2,
         allowedRoles: WH12_NAV_ROLES,
       },
       {
         to: '/damage',
-        label: 'Damage & Disposition',
+        label: 'Damage',
         moduleCode: 'WH-DAMAGE',
-        description: 'Damage incident intake, quarantine isolation, QA grading, non-self approvals, and ledger disposition.',
+        description: 'Damage incidents, quarantine isolation, and QA disposition.',
         icon: AlertTriangle,
         allowedRoles: DAMAGE_NAV_ROLES,
       },
     ],
   },
   {
-    id: 'outbound',
-    label: 'Outbound & Fulfillment',
+    id: 'yard-assets',
+    label: 'Yard & Assets',
     items: [
       {
-        to: '/orders',
-        label: 'Order & Fulfillment',
-        moduleCode: 'WH-08',
-        description: 'Create outbound orders, allocate inventory, and release to picking.',
-        icon: ClipboardList,
-        allowedRoles: WH08_NAV_ROLES,
+        to: '/gate',
+        label: 'Gate & Yard',
+        moduleCode: 'WH-GATE',
+        description: 'Vehicle check-in, dock scheduling, and live yard occupancy.',
+        icon: ShieldAlert,
+        allowedRoles: GATE_NAV_ROLES,
       },
       {
-        to: '/picking',
-        label: 'Picking Execution',
-        moduleCode: 'WH-09',
-        description: 'Claim and confirm order pick tasks with lot/serial verification.',
-        icon: PackageCheck,
-        allowedRoles: WH09_NAV_ROLES,
+        to: '/equipment',
+        label: 'Equipment',
+        moduleCode: 'WH-EQUIP',
+        description: 'MHE registry, operator checkouts, checklists, and maintenance.',
+        icon: Wrench,
+        allowedRoles: EQUIPMENT_NAV_ROLES,
       },
       {
-        to: '/packing',
-        label: 'Packing & Cartonization',
-        moduleCode: 'WH-10',
-        description: 'Pack picked items into LPN cartons, seal packages, and handle holds.',
-        icon: PackageOpen,
-        allowedRoles: WH10_NAV_ROLES,
-      },
-      {
-        to: '/consolidation',
-        label: 'Put-Wall & 3D Cartons',
-        moduleCode: 'WH-CONSOL',
-        description: 'Put-wall order consolidation, compartment scanning, and 3D volumetric cartonization.',
-        icon: PackageOpen,
-        allowedRoles: WH10_NAV_ROLES,
-      },
-      {
-        to: '/dispatch',
-        label: 'Dispatch & Shipping',
-        moduleCode: 'WH-11',
-        description: 'Stage sealed LPNs, verify loading scans, and confirm carrier dispatch.',
-        icon: Truck,
-        allowedRoles: WH11_NAV_ROLES,
+        to: '/labels',
+        label: 'Labels',
+        moduleCode: 'WH-LABEL',
+        description: 'Barcode, QR, and ZPL II label printing and templates.',
+        icon: Printer,
+        allowedRoles: LABEL_NAV_ROLES,
       },
     ],
   },
   {
-    id: 'finance-automation',
-    label: 'Finance, Analytics & Automation',
+    id: 'people',
+    label: 'People',
+    items: [
+      {
+        to: '/users',
+        label: 'Employees',
+        moduleCode: 'WH-USERS',
+        description: 'Employee onboarding, roles, warehouse access, and invitations.',
+        icon: Users,
+        allowedRoles: USER_NAV_ROLES,
+      },
+      {
+        to: '/labour',
+        label: 'Shifts & Labour',
+        moduleCode: 'WH-LABOUR',
+        description: 'Shift scheduling, attendance roster, and task productivity.',
+        icon: Clock,
+        allowedRoles: LABOUR_NAV_ROLES,
+      },
+      {
+        to: '/work',
+        label: 'Work Queue',
+        moduleCode: 'WH-WORK',
+        description: 'Live operator task queue and work dispatch.',
+        icon: ListChecks,
+        allowedRoles: WH07_NAV_ROLES,
+      },
+    ],
+  },
+  {
+    id: 'finance',
+    label: 'Finance',
     items: [
       {
         to: '/billing',
-        label: 'Billing & Reconciliation',
+        label: 'Billing',
         moduleCode: 'WH-13',
-        description: 'Run 3PL billing, review rate holds, and finalize client statements.',
+        description: 'Storage snapshots, 3PL billing runs, rate holds, and statements.',
         icon: Receipt,
         allowedRoles: WH13_NAV_ROLES,
       },
+    ],
+  },
+  {
+    id: 'analytics-admin',
+    label: 'Analytics & Admin',
+    items: [
       {
         to: '/reports',
-        label: 'Reporting & Analytics',
+        label: 'Reports',
         moduleCode: 'WH-14',
-        description: 'Monitor throughput trends, inventory health, SLA, and CSV exports.',
+        description: 'Throughput charts, inventory health, SLA metrics, and CSV exports.',
         icon: BarChart3,
         allowedRoles: [...new Set([...WH14_OP_READ_ROLES, ...WH14_FIN_READ_ROLES])],
       },
       {
         to: '/integrations',
-        label: 'Integrations & Automation',
+        label: 'Integrations',
         moduleCode: 'WH-15',
-        description: 'Configure external connectors, rotate secrets, and replay DLQ events.',
+        description: 'External connectors, webhooks, and failed event retries.',
         icon: Webhook,
         allowedRoles: WH15_READ_ROLES,
       },
-    ],
-  },
-  {
-    id: 'client-portal',
-    label: 'Client Self-Service',
-    items: [
       {
         to: '/portal',
         label: 'Client Portal',
         moduleCode: 'WH-PORTAL',
-        description: 'Client-scoped inventory visibility, order submission, shipments, and billing statements.',
+        description: 'Client-scoped stock, orders, inbound, returns, and statements.',
         icon: Building2,
         allowedRoles: PORTAL_NAV_ROLES,
       },
     ],
   },
 ];
+
+const RECENT_STORAGE_KEY = 'wk_recent_routes';
 
 function formatRoleLabel(role: Role): string {
   return role
@@ -389,47 +436,88 @@ export function AppShell({
   title,
   subtitle,
   breadcrumbs,
-  workspaceContext = 'Warehouse Operations',
+  workspaceContext = 'Warehouse Kinetics',
   warehouseContext,
   headerActions,
   children,
 }: AppShellProps) {
+  const { user, logout, hasAnyRole } = useAuth();
+  const { warehouses, selectedWarehouseId, setSelectedWarehouseId } = useWarehouse();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { user, logout, hasAnyRole } = useAuth();
-  const navigate = useNavigate();
+  const [globalQuery, setGlobalQuery] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [recentItems, setRecentItems] = useState<Array<{ to: string; label: string }>>(() => {
+    try {
+      const raw = sessionStorage.getItem(RECENT_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as Array<{ to: string; label: string }>) : [];
+    } catch {
+      return [];
+    }
+  });
 
-  const visibleGroups = user
-    ? OPERATIONAL_NAV_GROUPS.map((group) => ({
-        ...group,
-        items: group.items.filter((item) => hasAnyRole(item.allowedRoles)),
-      })).filter((group) => group.items.length > 0)
-    : [];
+  const visibleGroups = OPERATIONAL_NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => hasAnyRole(item.allowedRoles)),
+  })).filter((group) => group.items.length > 0);
 
-  const scopeLabel = user
-    ? user.roles.includes('client_user') && (user.clientIds?.length ?? 0) > 0
-      ? `Client Scope: ${user.clientIds?.length ?? 0} org${(user.clientIds?.length ?? 0) === 1 ? '' : 's'}`
-      : user.hasGlobalWarehouseAccess
-        ? 'Scope: Global'
-        : user.warehouseIds.length > 0
-          ? `Scope: ${user.warehouseIds.length} warehouse${user.warehouseIds.length === 1 ? '' : 's'}`
-          : 'Scope: Unassigned'
-    : null;
+  useEffect(() => {
+    const allItems = OPERATIONAL_NAV_GROUPS.flatMap((g) => g.items);
+    const matched = allItems.find((item) => location.pathname === item.to);
+    if (!matched) return;
+    setRecentItems((prev) => {
+      const next = [{ to: matched.to, label: matched.label }, ...prev.filter((r) => r.to !== matched.to)].slice(0, 3);
+      try {
+        sessionStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, [location.pathname]);
 
   async function handleSignOut() {
     await logout();
     navigate('/login', { replace: true });
   }
 
+  function handleGlobalSearch(e: FormEvent) {
+    e.preventDefault();
+    const q = globalQuery.trim();
+    if (!q) return;
+    const upper = q.toUpperCase();
+    if (upper.startsWith('SO-') || upper.startsWith('ORD-')) {
+      navigate(`/orders?search=${encodeURIComponent(q)}`);
+    } else if (upper.startsWith('IN-')) {
+      navigate(`/inbound?search=${encodeURIComponent(q)}`);
+    } else if (upper.startsWith('LPN') || upper.startsWith('PKG') || upper.startsWith('SHP')) {
+      navigate(`/dispatch?search=${encodeURIComponent(q)}`);
+    } else if (upper.startsWith('SKU') || upper.includes('SKU')) {
+      navigate(`/products?search=${encodeURIComponent(q)}`);
+    } else {
+      navigate(`/orders?search=${encodeURIComponent(q)}`);
+    }
+    setGlobalQuery('');
+  }
+
+  const scopeLabel = !user
+    ? null
+    : user.hasGlobalWarehouseAccess
+      ? 'Scope: Global'
+      : `Scope: ${user.warehouseIds.length} warehouse${user.warehouseIds.length === 1 ? '' : 's'}`;
+
   return (
     <div className="app-shell">
       {mobileOpen ? (
         <div
           className="app-mobile-backdrop"
-          aria-hidden="true"
           onClick={() => setMobileOpen(false)}
+          aria-hidden="true"
         />
       ) : null}
+
       <aside
         className={cn(
           'app-sidebar',
@@ -471,33 +559,81 @@ export function AppShell({
             className={({ isActive }) =>
               cn('app-nav-link', isActive && 'app-nav-link--active')
             }
-            title={collapsed ? 'Operations Dashboard' : undefined}
+            title="Home — Today's tasks, exceptions & live status"
           >
-            <LayoutGrid size={16} aria-hidden="true" />
-            {!collapsed ? <span>Operations Dashboard</span> : null}
+            <Home size={16} aria-hidden="true" />
+            {!collapsed ? <span>Home</span> : null}
           </NavLink>
-          {visibleGroups.map((group) => (
-            <div key={group.id} className="app-nav-group">
-              {!collapsed ? <div className="app-nav-section-label">{group.label}</div> : null}
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    onClick={() => setMobileOpen(false)}
-                    className={({ isActive }) =>
-                      cn('app-nav-link', isActive && 'app-nav-link--active')
-                    }
-                    title={collapsed ? item.label : undefined}
-                  >
-                    <Icon size={16} aria-hidden="true" />
-                    {!collapsed ? <span>{item.label}</span> : null}
-                  </NavLink>
-                );
-              })}
+
+          {!collapsed && recentItems.length > 0 ? (
+            <div className="app-nav-group">
+              <div className="app-nav-section-label">Recent</div>
+              {recentItems.map((recent) => (
+                <NavLink
+                  key={`recent-${recent.to}`}
+                  to={recent.to}
+                  onClick={() => setMobileOpen(false)}
+                  className={({ isActive }) =>
+                    cn('app-nav-link', isActive && 'app-nav-link--active')
+                  }
+                >
+                  <Clock size={14} aria-hidden="true" />
+                  <span>{recent.label}</span>
+                </NavLink>
+              ))}
             </div>
-          ))}
+          ) : null}
+
+          {visibleGroups.map((group) => {
+            const isGroupCollapsed = Boolean(collapsedGroups[group.id]);
+            return (
+              <div key={group.id} className="app-nav-group">
+                {!collapsed ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedGroups((prev) => ({
+                        ...prev,
+                        [group.id]: !prev[group.id],
+                      }))
+                    }
+                    className="app-nav-section-label"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      width: '100%',
+                      background: 'transparent',
+                      border: 'none',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <span>{group.label}</span>
+                    {isGroupCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                  </button>
+                ) : null}
+                {(!isGroupCollapsed || collapsed) &&
+                  group.items.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <NavLink
+                        key={item.to}
+                        to={item.to}
+                        onClick={() => setMobileOpen(false)}
+                        className={({ isActive }) =>
+                          cn('app-nav-link', isActive && 'app-nav-link--active')
+                        }
+                        title={item.description}
+                      >
+                        <Icon size={16} aria-hidden="true" />
+                        {!collapsed ? <span>{item.label}</span> : null}
+                      </NavLink>
+                    );
+                  })}
+              </div>
+            );
+          })}
         </nav>
       </aside>
 
@@ -513,7 +649,21 @@ export function AppShell({
               <Menu size={16} />
             </IconButton>
             <span className="app-header-context">{workspaceContext}</span>
-            {warehouseContext ? (
+            {warehouses.length > 0 ? (
+              <select
+                aria-label="Global warehouse selector"
+                value={selectedWarehouseId}
+                onChange={(e) => setSelectedWarehouseId(e.target.value)}
+                className="ops-select app-header-scope"
+                style={{ maxWidth: 210, height: 32, fontSize: 'var(--text-xs)' }}
+              >
+                {warehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.code} — {w.name}
+                  </option>
+                ))}
+              </select>
+            ) : warehouseContext ? (
               <span className="app-header-scope">
                 <StatusBadge tone="info" withDot={false}>
                   {`Warehouse: ${warehouseContext}`}
@@ -528,15 +678,46 @@ export function AppShell({
             ) : null}
           </div>
 
-          <div className="app-header-actions">
+          <div className="app-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
             {user ? (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 'var(--space-2)',
-                }}
-              >
+              <>
+                <form
+                  onSubmit={handleGlobalSearch}
+                  className="app-header-scope"
+                  style={{ position: 'relative', display: 'flex', alignItems: 'center' }}
+                >
+                  <Search
+                    size={14}
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      left: 10,
+                      color: 'var(--color-text-secondary)',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                  <input
+                    type="search"
+                    value={globalQuery}
+                    onChange={(e) => setGlobalQuery(e.target.value)}
+                    placeholder="Search order, SKU, LPN..."
+                    aria-label="Global search"
+                    className="ops-input"
+                    style={{
+                      paddingLeft: 30,
+                      height: 32,
+                      width: 210,
+                      fontSize: 'var(--text-xs)',
+                    }}
+                  />
+                </form>
+                <IconButton
+                  label="Work queue & notifications"
+                  size="sm"
+                  onClick={() => navigate('/work')}
+                >
+                  <Bell size={15} />
+                </IconButton>
                 <div className="app-user-pill" aria-label="Authenticated user">
                   <User size={14} aria-hidden="true" />
                   <span className="app-user-name">{user.fullName}</span>
@@ -557,7 +738,7 @@ export function AppShell({
                   <LogOut size={14} aria-hidden="true" />
                   <span className="app-signout-label">Sign out</span>
                 </Button>
-              </div>
+              </>
             ) : (
               <div className="app-user-pill" aria-label="Session status">
                 <User size={14} aria-hidden="true" />
