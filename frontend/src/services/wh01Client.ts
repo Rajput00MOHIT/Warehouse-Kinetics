@@ -12,6 +12,7 @@ import type {
   PaginationMeta,
   UpdateLocationInput,
   UpdateWarehouseInput,
+  UpdateZoneInput,
   Warehouse,
   WarehouseListQuery,
   WarehouseStatusChangeInput,
@@ -84,6 +85,17 @@ export async function listZones(
 export async function createZone(warehouseId: string, input: CreateZoneInput): Promise<Zone> {
   return apiFetch(`/api/v1/warehouses/${warehouseId}/zones`, {
     method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateZone(
+  warehouseId: string,
+  zoneId: string,
+  input: UpdateZoneInput,
+): Promise<Zone> {
+  return apiFetch(`/api/v1/warehouses/${warehouseId}/zones/${zoneId}`, {
+    method: 'PATCH',
     body: JSON.stringify(input),
   });
 }

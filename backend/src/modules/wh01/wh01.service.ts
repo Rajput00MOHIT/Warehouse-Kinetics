@@ -412,11 +412,11 @@ export class Wh01Service {
       );
 
       const isStructural = STRUCTURAL_LEVEL_TYPES.includes(input.levelType);
-      const isQuarantine = input.locationType === 'quarantine';
       const barcodeValue = input.barcodeValue ?? input.locationCode;
       const qrPayload = `LOC:${wh.code}:${input.locationCode}`;
       const cap = input.capacity;
 
+      const isStorageLike = input.locationType === 'storage' || input.locationType === 'picking';
       const created = await this.repo.insertLocation(tx, {
         warehouseId,
         zoneId: zone.id,
@@ -427,17 +427,15 @@ export class Wh01Service {
         levelType: input.levelType,
         locationType: input.locationType,
         isLeafStorable: !isStructural,
-        isPutawayEligible: input.isPutawayEligible ?? !isStructural,
-        isPickingEligible:
-          input.isPickingEligible ?? (isStructural || isQuarantine ? false : true),
-        isReplenishmentEligible:
-          input.isReplenishmentEligible ?? (isStructural || isQuarantine ? false : true),
+        isPutawayEligible: input.isPutawayEligible ?? (!isStructural && isStorageLike),
+        isPickingEligible: input.isPickingEligible ?? (!isStructural && isStorageLike),
+        isReplenishmentEligible: input.isReplenishmentEligible ?? (!isStructural && isStorageLike),
         isReceivingEligible:
           input.isReceivingEligible ??
-          (input.locationType === 'receiving' || input.locationType === 'dock'),
+          (!isStructural && (input.locationType === 'receiving' || input.locationType === 'dock')),
         isDispatchEligible:
           input.isDispatchEligible ??
-          (input.locationType === 'dispatch' || input.locationType === 'staging'),
+          (!isStructural && (input.locationType === 'dispatch' || input.locationType === 'staging')),
         capacityEnforcement: cap?.capacityEnforcement ?? (isStructural ? 'none' : 'advisory'),
         maxWeight: cap?.maxWeight ?? null,
         weightUnit: cap?.weightUnit ?? null,

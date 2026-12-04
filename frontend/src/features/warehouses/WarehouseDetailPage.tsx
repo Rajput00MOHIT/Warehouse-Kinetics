@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useParams } from 'react-router-dom';
-import { Layers, MoreHorizontal, Plus } from 'lucide-react';
+import { Layers, MoreHorizontal, Pencil, Plus } from 'lucide-react';
 import {
   WH01_STATUS_ROLES,
   WH01_WRITE_ROLES,
   type AuditLog,
   type BulkLocationPreviewResult,
+  type CapacityEnforcement,
   type ClientAllocationMode,
   type EnvironmentType,
   type HazardClass,
@@ -15,6 +16,7 @@ import {
   type LocationType,
   type Warehouse,
   type Zone,
+  type ZoneStatus,
 } from '@ops/contracts';
 import {
   Alert,
@@ -43,6 +45,7 @@ import { AppShell } from '../../layouts/AppShell.js';
 import {
   bulkCreateLocations,
   changeLocationStatus,
+  changeZoneStatus,
   createLocation,
   createZone,
   getWarehouse,
@@ -50,6 +53,9 @@ import {
   listLocations,
   listZones,
   previewBulkLocations,
+  updateLocation,
+  updateWarehouse,
+  updateZone,
 } from '../../services/wh01Client.js';
 
 const LOC_STATUS_TONE: Record<LocationStatus, StatusTone> = {
@@ -144,6 +150,43 @@ export function WarehouseDetailPage() {
     location: Location;
     nextStatus: LocationStatus;
   } | null>(null);
+
+  // Edit Warehouse Drawer
+  const [editWhOpen, setEditWhOpen] = useState(false);
+  const [editWhName, setEditWhName] = useState('');
+  const [editWhAddr, setEditWhAddr] = useState('');
+  const [editWhCity, setEditWhCity] = useState('');
+  const [editWhState, setEditWhState] = useState('');
+  const [editWhPostal, setEditWhPostal] = useState('');
+  const [editWhTz, setEditWhTz] = useState('');
+  const [editWhErr, setEditWhErr] = useState<string | null>(null);
+
+  // Edit Zone Drawer & Status Confirm
+  const [editZoneTarget, setEditZoneTarget] = useState<Zone | null>(null);
+  const [editZoneName, setEditZoneName] = useState('');
+  const [editZoneEnv, setEditZoneEnv] = useState<EnvironmentType>('ambient');
+  const [editZoneHazard, setEditZoneHazard] = useState<HazardClass>('non_hazardous');
+  const [editZoneMode, setEditZoneMode] = useState<ClientAllocationMode>('shared');
+  const [editZoneClientId, setEditZoneClientId] = useState('');
+  const [editZoneErr, setEditZoneErr] = useState<string | null>(null);
+  const [zoneStatusTarget, setZoneStatusTarget] = useState<{
+    zone: Zone;
+    nextStatus: ZoneStatus;
+  } | null>(null);
+
+  // Edit Location Drawer
+  const [editLocTarget, setEditLocTarget] = useState<Location | null>(null);
+  const [editLocBarcode, setEditLocBarcode] = useState('');
+  const [editLocType, setEditLocType] = useState<LocationType>('storage');
+  const [editLocPutaway, setEditLocPutaway] = useState(true);
+  const [editLocPicking, setEditLocPicking] = useState(true);
+  const [editLocReplen, setEditLocReplen] = useState(true);
+  const [editLocReceiving, setEditLocReceiving] = useState(false);
+  const [editLocDispatch, setEditLocDispatch] = useState(false);
+  const [editLocCapMode, setEditLocCapMode] = useState<CapacityEnforcement>('advisory');
+  const [editLocMaxUnits, setEditLocMaxUnits] = useState('');
+  const [editLocMaxWeight, setEditLocMaxWeight] = useState('');
+  const [editLocErr, setEditLocErr] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     if (!warehouseId) return;
@@ -308,6 +351,135 @@ export function WarehouseDetailPage() {
     }
   };
 
+  const openEditWarehouse = () => {
+    if (!warehouse) return;
+    setEditWhName(warehouse.name);
+    setEditWhAddr(warehouse.addressLine1);
+    setEditWhCity(warehouse.city);
+    setEditWhState(warehouse.state);
+    setEditWhPostal(warehouse.postalCode);
+    setEditWhTz(warehouse.timezone);
+    setEditWhErr(null);
+    setEditWhOpen(true);
+  };
+
+  const handleSaveWarehouse = async (e: FormEvent) => {
+    e.preventDefault();
+    setEditWhErr(null);
+    try {
+      await updateWarehouse(warehouseId, {
+        name: editWhName.trim(),
+        addressLine1: editWhAddr.trim(),
+        city: editWhCity.trim(),
+        state: editWhState.trim(),
+        postalCode: editWhPostal.trim(),
+        timezone: editWhTz.trim(),
+      });
+      pushToast({ title: 'Warehouse updated', tone: 'success' });
+      setEditWhOpen(false);
+      await loadAll();
+    } catch (err: unknown) {
+      setEditWhErr(err instanceof Error ? err.message : 'Unable to update warehouse.');
+    }
+  };
+
+  const openEditZone = (z: Zone) => {
+    setEditZoneTarget(z);
+    setEditZoneName(z.name);
+    setEditZoneEnv(z.environmentType);
+    setEditZoneHazard(z.hazardClass);
+    setEditZoneMode(z.clientAllocationMode);
+    setEditZoneClientId(z.defaultClientId ?? '');
+    setEditZoneErr(null);
+  };
+
+  const handleSaveZone = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editZoneTarget) return;
+    setEditZoneErr(null);
+    try {
+      await updateZone(warehouseId, editZoneTarget.id, {
+        name: editZoneName.trim(),
+        environmentType: editZoneEnv,
+        hazardClass: editZoneHazard,
+        clientAllocationMode: editZoneMode,
+        defaultClientId: editZoneMode === 'dedicated' ? editZoneClientId.trim() : null,
+      });
+      pushToast({ title: 'Zone updated', description: editZoneTarget.code, tone: 'success' });
+      setEditZoneTarget(null);
+      await loadAll();
+    } catch (err: unknown) {
+      setEditZoneErr(err instanceof Error ? err.message : 'Unable to update zone.');
+    }
+  };
+
+  const handleConfirmZoneStatus = async () => {
+    if (!zoneStatusTarget) return;
+    try {
+      await changeZoneStatus(warehouseId, zoneStatusTarget.zone.id, {
+        status: zoneStatusTarget.nextStatus,
+        reason: `Zone status changed to ${zoneStatusTarget.nextStatus} by operator.`,
+      });
+      pushToast({
+        title: 'Zone updated',
+        description: `${zoneStatusTarget.zone.code} is now ${zoneStatusTarget.nextStatus}.`,
+        tone: 'success',
+      });
+      setZoneStatusTarget(null);
+      await loadAll();
+    } catch (err: unknown) {
+      pushToast({
+        title: 'Action blocked',
+        description: err instanceof Error ? err.message : 'Zone status update failed.',
+        tone: 'danger',
+      });
+      setZoneStatusTarget(null);
+    }
+  };
+
+  const openEditLocation = (loc: Location) => {
+    setEditLocTarget(loc);
+    setEditLocBarcode(loc.barcodeValue);
+    setEditLocType(loc.locationType);
+    setEditLocPutaway(loc.isPutawayEligible);
+    setEditLocPicking(loc.isPickingEligible);
+    setEditLocReplen(loc.isReplenishmentEligible);
+    setEditLocReceiving(loc.isReceivingEligible);
+    setEditLocDispatch(loc.isDispatchEligible);
+    setEditLocCapMode(loc.capacityEnforcement);
+    setEditLocMaxUnits(loc.maxUnits !== null ? String(loc.maxUnits) : '');
+    setEditLocMaxWeight(loc.maxWeight !== null ? String(loc.maxWeight) : '');
+    setEditLocErr(null);
+  };
+
+  const handleSaveLocation = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editLocTarget) return;
+    setEditLocErr(null);
+    try {
+      await updateLocation(warehouseId, editLocTarget.id, {
+        barcodeValue: editLocBarcode.trim().toUpperCase(),
+        locationType: editLocType,
+        isPutawayEligible: editLocPutaway,
+        isPickingEligible: editLocPicking,
+        isReplenishmentEligible: editLocReplen,
+        isReceivingEligible: editLocReceiving,
+        isDispatchEligible: editLocDispatch,
+        capacity: {
+          capacityEnforcement: editLocCapMode,
+          ...(editLocMaxUnits ? { maxUnits: Number(editLocMaxUnits), unitOfMeasure: 'unit' } : { maxUnits: null }),
+          ...(editLocMaxWeight ? { maxWeight: Number(editLocMaxWeight), weightUnit: 'kg' } : { maxWeight: null }),
+        },
+        capacityChangeReason: 'Updated via Warehouse Location Manager.',
+      });
+      pushToast({ title: 'Location updated', description: editLocTarget.locationCode, tone: 'success' });
+      setEditLocTarget(null);
+      await loadAll();
+    } catch (err: unknown) {
+      setEditLocErr(err instanceof Error ? err.message : 'Unable to update location.');
+    }
+  };
+
   if (loading && !warehouse) {
     return (
       <AppShell
@@ -348,6 +520,57 @@ export function WarehouseDetailPage() {
       header: 'Status',
       render: (r) => <StatusBadge tone={LOC_STATUS_TONE[r.status]}>{r.status}</StatusBadge>,
     },
+    ...(canWrite || canChangeStatus
+      ? [
+          {
+            key: 'actions',
+            header: '',
+            render: (r: Zone) => (
+              <DropdownMenu
+                trigger={
+                  <IconButton label={`Actions for zone ${r.code}`} size="sm">
+                    <MoreHorizontal size={16} />
+                  </IconButton>
+                }
+                items={[
+                  ...(canWrite
+                    ? [
+                        {
+                          id: 'edit-zone',
+                          label: 'Edit Zone',
+                          onSelect: () => openEditZone(r),
+                        },
+                      ]
+                    : []),
+                  ...(canChangeStatus
+                    ? [
+                        {
+                          id: 'block-zone',
+                          label: 'Block Zone',
+                          disabled: r.status === 'blocked',
+                          onSelect: () => setZoneStatusTarget({ zone: r, nextStatus: 'blocked' }),
+                        },
+                        {
+                          id: 'activate-zone',
+                          label: 'Activate Zone',
+                          disabled: r.status === 'active',
+                          onSelect: () => setZoneStatusTarget({ zone: r, nextStatus: 'active' }),
+                        },
+                        {
+                          id: 'deactivate-zone',
+                          label: 'Deactivate',
+                          destructive: true,
+                          disabled: r.status === 'inactive',
+                          onSelect: () => setZoneStatusTarget({ zone: r, nextStatus: 'inactive' }),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            ),
+          },
+        ]
+      : []),
   ];
 
   const locationColumns: ColumnDef<Location>[] = [
@@ -382,7 +605,7 @@ export function WarehouseDetailPage() {
       header: 'Status',
       render: (r) => <StatusBadge tone={LOC_STATUS_TONE[r.status]}>{r.status}</StatusBadge>,
     },
-    ...(canChangeStatus
+    ...(canWrite || canChangeStatus
       ? [
           {
             key: 'actions',
@@ -395,25 +618,38 @@ export function WarehouseDetailPage() {
                   </IconButton>
                 }
                 items={[
-                  {
-                    id: 'block',
-                    label: 'Block Location',
-                    disabled: r.status === 'blocked',
-                    onSelect: () => setLocStatusTarget({ location: r, nextStatus: 'blocked' }),
-                  },
-                  {
-                    id: 'activate',
-                    label: 'Activate Location',
-                    disabled: r.status === 'active',
-                    onSelect: () => setLocStatusTarget({ location: r, nextStatus: 'active' }),
-                  },
-                  {
-                    id: 'deactivate',
-                    label: 'Deactivate',
-                    destructive: true,
-                    disabled: r.status === 'inactive',
-                    onSelect: () => setLocStatusTarget({ location: r, nextStatus: 'inactive' }),
-                  },
+                  ...(canWrite
+                    ? [
+                        {
+                          id: 'edit-loc',
+                          label: 'Edit Location',
+                          onSelect: () => openEditLocation(r),
+                        },
+                      ]
+                    : []),
+                  ...(canChangeStatus
+                    ? [
+                        {
+                          id: 'block',
+                          label: 'Block Location',
+                          disabled: r.status === 'blocked',
+                          onSelect: () => setLocStatusTarget({ location: r, nextStatus: 'blocked' }),
+                        },
+                        {
+                          id: 'activate',
+                          label: 'Activate Location',
+                          disabled: r.status === 'active',
+                          onSelect: () => setLocStatusTarget({ location: r, nextStatus: 'active' }),
+                        },
+                        {
+                          id: 'deactivate',
+                          label: 'Deactivate',
+                          destructive: true,
+                          disabled: r.status === 'inactive',
+                          onSelect: () => setLocStatusTarget({ location: r, nextStatus: 'inactive' }),
+                        },
+                      ]
+                    : []),
                 ]}
               />
             ),
@@ -444,6 +680,14 @@ export function WarehouseDetailPage() {
       headerActions={
         canWrite ? (
           <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<Pencil size={14} />}
+              onClick={openEditWarehouse}
+            >
+              Edit Warehouse
+            </Button>
             <Button
               variant="secondary"
               size="sm"
@@ -782,6 +1026,183 @@ export function WarehouseDetailPage() {
         onConfirm={() => void handleConfirmLocStatus()}
         onCancel={() => setLocStatusTarget(null)}
       />
+
+      <ConfirmationDialog
+        open={Boolean(zoneStatusTarget)}
+        title={`Set zone ${zoneStatusTarget?.zone.code ?? ''} to ${zoneStatusTarget?.nextStatus ?? ''}?`}
+        description="This action is recorded in the immutable warehouse audit log."
+        destructive={zoneStatusTarget?.nextStatus === 'inactive'}
+        confirmLabel="Confirm"
+        onConfirm={() => void handleConfirmZoneStatus()}
+        onCancel={() => setZoneStatusTarget(null)}
+      />
+
+      {/* Edit Warehouse Drawer */}
+      <Drawer open={editWhOpen} title={`Edit Warehouse ${warehouse.code}`} onClose={() => setEditWhOpen(false)}>
+        <form onSubmit={(e) => void handleSaveWarehouse(e)} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+          {editWhErr ? <div className="ops-error-text" role="alert">{editWhErr}</div> : null}
+          <FormField id="ew-name" label="Warehouse Name" required>
+            <Input id="ew-name" required value={editWhName} onChange={(e) => setEditWhName(e.target.value)} />
+          </FormField>
+          <FormField id="ew-addr" label="Address Line 1" required>
+            <Input id="ew-addr" required value={editWhAddr} onChange={(e) => setEditWhAddr(e.target.value)} />
+          </FormField>
+          <div className="grid-2">
+            <FormField id="ew-city" label="City" required>
+              <Input id="ew-city" required value={editWhCity} onChange={(e) => setEditWhCity(e.target.value)} />
+            </FormField>
+            <FormField id="ew-state" label="State" required>
+              <Input id="ew-state" required value={editWhState} onChange={(e) => setEditWhState(e.target.value)} />
+            </FormField>
+          </div>
+          <div className="grid-2">
+            <FormField id="ew-postal" label="Postal Code" required>
+              <Input id="ew-postal" required value={editWhPostal} onChange={(e) => setEditWhPostal(e.target.value)} />
+            </FormField>
+            <FormField id="ew-tz" label="Timezone" required>
+              <Input id="ew-tz" required value={editWhTz} onChange={(e) => setEditWhTz(e.target.value)} />
+            </FormField>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)' }}>
+            <Button variant="secondary" onClick={() => setEditWhOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="primary">Save Warehouse</Button>
+          </div>
+        </form>
+      </Drawer>
+
+      {/* Edit Zone Drawer */}
+      <Drawer
+        open={Boolean(editZoneTarget)}
+        title={`Edit Zone ${editZoneTarget?.code ?? ''}`}
+        onClose={() => setEditZoneTarget(null)}
+      >
+        <form onSubmit={(e) => void handleSaveZone(e)} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+          {editZoneErr ? <div className="ops-error-text" role="alert">{editZoneErr}</div> : null}
+          <FormField id="ez-name" label="Zone Name" required>
+            <Input id="ez-name" required value={editZoneName} onChange={(e) => setEditZoneName(e.target.value)} />
+          </FormField>
+          <FormField id="ez-env" label="Environment">
+            <Select
+              id="ez-env"
+              value={editZoneEnv}
+              onChange={(e) => setEditZoneEnv(e.target.value as EnvironmentType)}
+              options={[
+                { value: 'ambient', label: 'Ambient' },
+                { value: 'chilled', label: 'Chilled' },
+                { value: 'frozen', label: 'Frozen' },
+                { value: 'climate_controlled', label: 'Climate Controlled' },
+              ]}
+            />
+          </FormField>
+          <FormField id="ez-haz" label="Hazard Class">
+            <Select
+              id="ez-haz"
+              value={editZoneHazard}
+              onChange={(e) => setEditZoneHazard(e.target.value as HazardClass)}
+              options={[
+                { value: 'non_hazardous', label: 'Non-Hazardous' },
+                { value: 'flammable', label: 'Flammable' },
+                { value: 'corrosive', label: 'Corrosive' },
+                { value: 'fragile', label: 'Fragile' },
+                { value: 'high_value', label: 'High Value' },
+              ]}
+            />
+          </FormField>
+          <FormField id="ez-mode" label="Client Ownership Mode">
+            <Select
+              id="ez-mode"
+              value={editZoneMode}
+              onChange={(e) => setEditZoneMode(e.target.value as ClientAllocationMode)}
+              options={[
+                { value: 'shared', label: 'Shared (Multi-Client)' },
+                { value: 'dedicated', label: 'Dedicated (Single Client)' },
+              ]}
+            />
+          </FormField>
+          {editZoneMode === 'dedicated' ? (
+            <FormField id="ez-client" label="Default Client ID" required>
+              <Input id="ez-client" required value={editZoneClientId} onChange={(e) => setEditZoneClientId(e.target.value)} />
+            </FormField>
+          ) : null}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)' }}>
+            <Button variant="secondary" onClick={() => setEditZoneTarget(null)}>Cancel</Button>
+            <Button type="submit" variant="primary">Save Zone</Button>
+          </div>
+        </form>
+      </Drawer>
+
+      {/* Edit Location Drawer */}
+      <Drawer
+        open={Boolean(editLocTarget)}
+        title={`Edit Location ${editLocTarget?.locationCode ?? ''}`}
+        onClose={() => setEditLocTarget(null)}
+      >
+        <form onSubmit={(e) => void handleSaveLocation(e)} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+          {editLocErr ? <div className="ops-error-text" role="alert">{editLocErr}</div> : null}
+          <FormField id="el-barcode" label="Barcode Value" required>
+            <Input id="el-barcode" required value={editLocBarcode} onChange={(e) => setEditLocBarcode(e.target.value.toUpperCase())} />
+          </FormField>
+          <FormField id="el-type" label="Operational Type">
+            <Select
+              id="el-type"
+              value={editLocType}
+              onChange={(e) => {
+                const nextType = e.target.value as LocationType;
+                setEditLocType(nextType);
+                const isStructural = !editLocTarget?.isLeafStorable;
+                const isStorage = !isStructural && (nextType === 'storage' || nextType === 'picking');
+                setEditLocPutaway(isStorage);
+                setEditLocPicking(isStorage);
+                setEditLocReplen(isStorage);
+                setEditLocReceiving(!isStructural && (nextType === 'receiving' || nextType === 'dock'));
+                setEditLocDispatch(!isStructural && (nextType === 'dispatch' || nextType === 'staging'));
+              }}
+              options={LOCATION_TYPE_OPTIONS}
+            />
+          </FormField>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+            {[
+              { label: 'Putaway Eligible', checked: editLocPutaway, onChange: setEditLocPutaway },
+              { label: 'Picking Eligible', checked: editLocPicking, onChange: setEditLocPicking },
+              { label: 'Replenishment Eligible', checked: editLocReplen, onChange: setEditLocReplen },
+              { label: 'Receiving Eligible', checked: editLocReceiving, onChange: setEditLocReceiving },
+              { label: 'Dispatch Eligible', checked: editLocDispatch, onChange: setEditLocDispatch },
+            ].map((item) => (
+              <div
+                key={item.label}
+                style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 0' }}
+              >
+                <span style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text)' }}>{item.label}</span>
+                <Switch checked={item.checked} onCheckedChange={item.onChange} label={item.label} />
+              </div>
+            ))}
+          </div>
+          <FormField id="el-cap-mode" label="Capacity Enforcement">
+            <Select
+              id="el-cap-mode"
+              value={editLocCapMode}
+              onChange={(e) => setEditLocCapMode(e.target.value as CapacityEnforcement)}
+              options={[
+                { value: 'none', label: 'None' },
+                { value: 'advisory', label: 'Advisory' },
+                { value: 'strict', label: 'Strict' },
+              ]}
+            />
+          </FormField>
+          <div className="grid-2">
+            <FormField id="el-max-u" label="Max Units">
+              <Input id="el-max-u" type="number" min={1} value={editLocMaxUnits} onChange={(e) => setEditLocMaxUnits(e.target.value)} />
+            </FormField>
+            <FormField id="el-max-w" label="Max Weight (kg)">
+              <Input id="el-max-w" type="number" min={0} step="0.1" value={editLocMaxWeight} onChange={(e) => setEditLocMaxWeight(e.target.value)} />
+            </FormField>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)' }}>
+            <Button variant="secondary" onClick={() => setEditLocTarget(null)}>Cancel</Button>
+            <Button type="submit" variant="primary">Save Location</Button>
+          </div>
+        </form>
+      </Drawer>
     </AppShell>
   );
 }
