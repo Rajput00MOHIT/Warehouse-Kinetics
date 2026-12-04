@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { DbPool } from '../../db/connection.js';
+import { withTransaction, type DbPool, type SqlQueryable } from '../../db/connection.js';
 import { AppError } from '../../utils/errors.js';
 import { assertWarehouseScope, type RequestPrincipal } from '../../middleware/auth.js';
 import type { AuditActorContext } from '../wh01/wh01.service.js';
@@ -786,130 +786,130 @@ export class ReplenishmentService {
     actor: AuditActorContext,
   ): Promise<ReplenishmentRecommendation> {
     const pool = this.requirePool();
-    const rec = await this.repo.findRecommendationById(pool, id);
-    if (!rec) {
-      throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Replenishment recommendation not found.' });
-    }
-    assertWarehouseScope(principal, rec.warehouseId);
-
-    if (input.idempotencyKey) {
-      const dupRes = await pool.query<{ id: string }>(
-        `SELECT id FROM replenishment_recommendations WHERE idempotency_key = $1`,
-        [input.idempotencyKey],
-      );
-      if (dupRes.rows[0]) {
-        return (await this.repo.findRecommendationById(pool, dupRes.rows[0].id))!;
+    return withTransaction(pool, async (tx) => {
+      const locked = await this.repo.findRecommendationByIdForUpdate(tx, id);
+      if (!locked) {
+        throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Replenishment recommendation not found.' });
       }
-    }
+      const rec = locked.rec;
+      assertWarehouseScope(principal, rec.warehouseId);
 
-    if (rec.status === 'completed' || rec.status === 'cancelled' || rec.status === 'failed') {
-      throw new AppError({
-        statusCode: 409,
-        code: 'CONFLICT',
-        message: `Cannot execute replenishment in terminal status '${rec.status}'.`,
-      });
-    }
+      const scopedKey = input.idempotencyKey ? `${id}:${input.idempotencyKey}` : null;
+      if (scopedKey && locked.idempotencyKey === scopedKey) {
+        return rec;
+      }
 
-    const sourceLocationId = input.sourceLocationId ?? rec.suggestedSourceLocationId;
-    const destinationLocationId = input.destinationLocationId ?? rec.destinationLocationId;
-    if (!sourceLocationId) {
-      await pool.query(
+      if (rec.status === 'completed' || rec.status === 'cancelled' || rec.status === 'failed') {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: `Cannot execute replenishment in terminal status '${rec.status}'.`,
+        });
+      }
+
+      const sourceLocationId = input.sourceLocationId ?? rec.suggestedSourceLocationId;
+      const destinationLocationId = input.destinationLocationId ?? rec.destinationLocationId;
+      if (!sourceLocationId) {
+        await tx.query(
+          `UPDATE replenishment_recommendations
+           SET status = 'failed',
+               failure_reason = 'No eligible source location specified or available.',
+               version = version + 1,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = $1`,
+          [id],
+        );
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: 'No eligible source location specified or available for replenishment.',
+        });
+      }
+
+      // Revalidate real-time source stock availability before execution
+      const availRes = await tx.query<{ avail: string }>(
+        `SELECT COALESCE(SUM(GREATEST(0, on_hand_qty_base - reserved_qty_base)), 0)::text AS avail
+         FROM inventory_balances
+         WHERE warehouse_id = $1
+           AND client_id = $2
+           AND product_id = $3
+           AND location_id = $4
+           AND stock_state = $5`,
+        [rec.warehouseId, rec.clientId, rec.productId, sourceLocationId, rec.stockState],
+      );
+      const sourceAvail = Number(availRes.rows[0]?.avail ?? 0);
+      const requestedQty = input.qtyBase ?? rec.remainingQtyBase;
+      const qtyToMove = Math.min(requestedQty, rec.remainingQtyBase);
+
+      if (sourceAvail < qtyToMove || qtyToMove <= 0) {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: `Insufficient available stock at source location: available=${sourceAvail}, requested=${qtyToMove}.`,
+        });
+      }
+
+      const wh07Key = scopedKey ? `replen:${scopedKey}` : undefined;
+      const execution = await this.wh07Service.executeAdHocTransfer(
+        {
+          warehouseId: rec.warehouseId,
+          clientId: rec.clientId,
+          productId: rec.productId,
+          fromLocationId: sourceLocationId,
+          toLocationId: destinationLocationId,
+          stockState: rec.stockState as 'available',
+          batchNumber: rec.batchNumber ?? undefined,
+          expiryDate: rec.expiryDate ?? undefined,
+          qty: qtyToMove,
+          reasonCode: 'replenishment',
+          reasonNotes: input.notes ?? `Replenishment ${rec.recommendationNumber}`,
+          idempotencyKey: wh07Key,
+        },
+        principal,
+        actor,
+        tx,
+      );
+
+      const newMovedQty = rec.movedQtyBase + qtyToMove;
+      const newRemainingQty = Math.max(0, rec.recommendedQtyBase - newMovedQty);
+      const nextStatus = newRemainingQty === 0 ? 'completed' : 'partially_completed';
+
+      await tx.query(
         `UPDATE replenishment_recommendations
-         SET status = 'failed',
-             failure_reason = 'No eligible source location specified or available.',
+         SET actual_source_location_id = $2,
+             destination_location_id = $3,
+             moved_qty_base = $4,
+             remaining_qty_base = $5,
+             status = $6,
+             movement_execution_id = $7,
+             idempotency_key = COALESCE($8, idempotency_key),
              version = version + 1,
              updated_at = CURRENT_TIMESTAMP
          WHERE id = $1`,
-        [id],
+        [
+          id,
+          sourceLocationId,
+          destinationLocationId,
+          newMovedQty,
+          newRemainingQty,
+          nextStatus,
+          execution.id,
+          scopedKey,
+        ],
       );
-      throw new AppError({
-        statusCode: 409,
-        code: 'CONFLICT',
-        message: 'No eligible source location specified or available for replenishment.',
-      });
-    }
 
-    // Revalidate real-time source stock availability before execution
-    const availRes = await pool.query<{ avail: string }>(
-      `SELECT COALESCE(SUM(GREATEST(0, on_hand_qty_base - reserved_qty_base)), 0)::text AS avail
-       FROM inventory_balances
-       WHERE warehouse_id = $1
-         AND client_id = $2
-         AND product_id = $3
-         AND location_id = $4
-         AND stock_state = $5`,
-      [rec.warehouseId, rec.clientId, rec.productId, sourceLocationId, rec.stockState],
-    );
-    const sourceAvail = Number(availRes.rows[0]?.avail ?? 0);
-    const requestedQty = input.qtyBase ?? rec.remainingQtyBase;
-    const qtyToMove = Math.min(requestedQty, rec.remainingQtyBase);
-
-    if (sourceAvail < qtyToMove || qtyToMove <= 0) {
-      throw new AppError({
-        statusCode: 409,
-        code: 'CONFLICT',
-        message: `Insufficient available stock at source location: available=${sourceAvail}, requested=${qtyToMove}.`,
-      });
-    }
-
-    const execution = await this.wh07Service.executeAdHocTransfer(
-      {
-        warehouseId: rec.warehouseId,
-        clientId: rec.clientId,
-        productId: rec.productId,
-        fromLocationId: sourceLocationId,
-        toLocationId: destinationLocationId,
-        stockState: rec.stockState as 'available',
-        batchNumber: rec.batchNumber ?? undefined,
-        expiryDate: rec.expiryDate ?? undefined,
-        qty: qtyToMove,
-        reasonCode: 'replenishment',
-        reasonNotes: input.notes ?? `Replenishment ${rec.recommendationNumber}`,
-        idempotencyKey: input.idempotencyKey,
-      },
-      principal,
-      actor,
-    );
-
-    const newMovedQty = rec.movedQtyBase + qtyToMove;
-    const newRemainingQty = Math.max(0, rec.recommendedQtyBase - newMovedQty);
-    const nextStatus = newRemainingQty === 0 ? 'completed' : 'partially_completed';
-
-    await pool.query(
-      `UPDATE replenishment_recommendations
-       SET actual_source_location_id = $2,
-           destination_location_id = $3,
-           moved_qty_base = $4,
-           remaining_qty_base = $5,
-           status = $6,
-           movement_execution_id = $7,
-           idempotency_key = COALESCE($8, idempotency_key),
-           version = version + 1,
-           updated_at = CURRENT_TIMESTAMP
-       WHERE id = $1`,
-      [
-        id,
+      await this.auditTransition(tx, rec, 'replenishment_executed', actor, {
         sourceLocationId,
         destinationLocationId,
+        qtyToMove,
         newMovedQty,
         newRemainingQty,
         nextStatus,
-        execution.id,
-        input.idempotencyKey ?? null,
-      ],
-    );
+        movementExecutionId: execution.id,
+      });
 
-    await this.auditTransition(pool, rec, 'replenishment_executed', actor, {
-      sourceLocationId,
-      destinationLocationId,
-      qtyToMove,
-      newMovedQty,
-      newRemainingQty,
-      nextStatus,
-      movementExecutionId: execution.id,
+      return (await this.repo.findRecommendationById(tx, id))!;
     });
-
-    return (await this.repo.findRecommendationById(pool, id))!;
   }
 
   public async cancelRecommendation(
@@ -1084,7 +1084,7 @@ export class ReplenishmentService {
   }
 
   private async auditTransition(
-    pool: DbPool,
+    pool: SqlQueryable,
     rec: ReplenishmentRecommendation,
     action: string,
     actor: AuditActorContext,

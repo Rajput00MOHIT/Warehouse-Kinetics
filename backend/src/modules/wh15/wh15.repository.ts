@@ -544,11 +544,24 @@ export class Wh15Repository {
     return res.rows;
   }
 
+  async renewOutboxLease(client: DbClient, outboxId: string, workerId: string): Promise<boolean> {
+    const res = await client.query<{ id: string }>(
+      `UPDATE integration_outbound_outbox
+       SET locked_until = CURRENT_TIMESTAMP + INTERVAL '60 seconds',
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1 AND locked_by = $2 AND status = 'processing'
+       RETURNING id`,
+      [outboxId, workerId],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
   async recordAttemptAndTransitionOutbox(
     client: DbClient,
     input: {
       outboxId: string;
       warehouseId: string;
+      workerId?: string;
       attemptNumber: number;
       outcome: 'success' | 'transient_failure' | 'permanent_failure';
       nextStatus: OutboxRow['status'];
@@ -558,7 +571,35 @@ export class Wh15Repository {
       errorMessage?: string | null;
       durationMs: number;
     },
-  ): Promise<void> {
+  ): Promise<boolean> {
+    const upd = await client.query<{ id: string }>(
+      `UPDATE integration_outbound_outbox
+       SET status = $2::varchar,
+           attempt_count = $3,
+           next_attempt_at = COALESCE($4, next_attempt_at),
+           locked_by = NULL,
+           locked_until = NULL,
+           last_http_status = $5,
+           last_error = $6,
+           delivered_at = CASE WHEN $2::varchar = 'delivered' THEN CURRENT_TIMESTAMP ELSE delivered_at END,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1
+         AND ($7::varchar IS NULL OR (locked_by = $7::varchar AND status = 'processing'))
+       RETURNING id`,
+      [
+        input.outboxId,
+        input.nextStatus,
+        input.attemptNumber,
+        input.nextAttemptAt ?? null,
+        input.httpStatus ?? null,
+        input.errorMessage ?? null,
+        input.workerId ?? null,
+      ],
+    );
+    if ((upd.rowCount ?? 0) === 0) {
+      return false;
+    }
+
     await client.query(
       `INSERT INTO integration_delivery_attempts (
         id, warehouse_id, direction, event_ref_id, attempt_number, outcome,
@@ -576,28 +617,7 @@ export class Wh15Repository {
         input.durationMs,
       ],
     );
-
-    await client.query(
-      `UPDATE integration_outbound_outbox
-       SET status = $2::varchar,
-           attempt_count = $3,
-           next_attempt_at = COALESCE($4, next_attempt_at),
-           locked_by = NULL,
-           locked_until = NULL,
-           last_http_status = $5,
-           last_error = $6,
-           delivered_at = CASE WHEN $2::varchar = 'delivered' THEN CURRENT_TIMESTAMP ELSE delivered_at END,
-           updated_at = CURRENT_TIMESTAMP
-       WHERE id = $1`,
-      [
-        input.outboxId,
-        input.nextStatus,
-        input.attemptNumber,
-        input.nextAttemptAt ?? null,
-        input.httpStatus ?? null,
-        input.errorMessage ?? null,
-      ],
-    );
+    return true;
   }
 
   async findOutboxById(client: DbClient, id: string): Promise<OutboxRow | null> {
@@ -664,12 +684,16 @@ export class Wh15Repository {
     const inb = await client.query(
       `UPDATE integration_inbound_events
        SET payload = NULL, payload_purged_at = CURRENT_TIMESTAMP
-       WHERE payload IS NOT NULL AND purge_after_at <= CURRENT_TIMESTAMP`,
+       WHERE payload IS NOT NULL
+         AND purge_after_at <= CURRENT_TIMESTAMP
+         AND processing_status IN ('processed', 'dead_letter', 'duplicate_ignored')`,
     );
     const out = await client.query(
       `UPDATE integration_outbound_outbox
        SET payload = NULL, payload_purged_at = CURRENT_TIMESTAMP
-       WHERE payload IS NOT NULL AND purge_after_at <= CURRENT_TIMESTAMP`,
+       WHERE payload IS NOT NULL
+         AND purge_after_at <= CURRENT_TIMESTAMP
+         AND status IN ('delivered', 'dead_letter')`,
     );
     return {
       inboundPurged: inb.rowCount ?? 0,

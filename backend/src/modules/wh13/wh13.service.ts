@@ -43,7 +43,10 @@ function toIso(value: Date | string): string {
 
 function toDateOnly(value: Date | string): string {
   if (value instanceof Date) return value.toISOString().slice(0, 10);
-  return String(value).slice(0, 10);
+  const s = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const parsed = new Date(s);
+  return Number.isNaN(parsed.getTime()) ? s.slice(0, 10) : parsed.toISOString().slice(0, 10);
 }
 
 function assertWarehouseScope(principal: RequestPrincipal, warehouseId: string): void {
@@ -573,7 +576,7 @@ export class Wh13Service {
       }
 
       const billingUnit = input.billingUnit ?? catItem.default_billing_unit;
-      const asOfDateUtc = input.eventTimestamp.slice(0, 10);
+      const asOfDateUtc = toDateOnly(input.eventTimestamp);
 
       const rateInfo = await this.resolveActiveContractAndRate(tx, {
         warehouseId: input.warehouseId,
@@ -599,17 +602,17 @@ export class Wh13Service {
       await tx.query(
         `INSERT INTO billable_events (
           id, warehouse_id, client_id, source_module, source_entity_type, source_entity_id,
-          activity_type, charge_category, billing_unit, quantity, event_timestamp,
+          activity_type, charge_category, billing_unit, environment_filter, quantity, event_timestamp,
           contract_id, contract_version, rate_card_rule_id, rate_amount,
           calculated_amount, currency, status, hold_reason,
           idempotency_key, request_fingerprint, created_by
         ) VALUES (
           $1, $2, $3, $4, $5, $6,
-          $7, $8, $9, $10::numeric, $11::timestamptz,
-          $12, $13, $14, $15::numeric,
-          CASE WHEN $15::numeric IS NOT NULL THEN ROUND($10::numeric * $15::numeric, 4) ELSE NULL END,
-          $16, $17, $18,
-          $19, $20, $21
+          $7, $8, $9, $10, $11::numeric, $12::timestamptz,
+          $13, $14, $15, $16::numeric,
+          CASE WHEN $16::numeric IS NOT NULL THEN ROUND($11::numeric * $16::numeric, 4) ELSE NULL END,
+          $17, $18, $19,
+          $20, $21, $22
         )`,
         [
           eventId,
@@ -621,6 +624,7 @@ export class Wh13Service {
           input.activityType,
           catItem.charge_category,
           billingUnit,
+          input.environmentFilter ?? null,
           String(input.quantity),
           input.eventTimestamp,
           rateInfo.contractId,
@@ -685,6 +689,7 @@ export class Wh13Service {
         chargeCategory: evt.charge_category,
         activityType: evt.activity_type,
         billingUnit: evt.billing_unit,
+        environmentFilter: evt.environment_filter ?? null,
       });
 
       if (!rateInfo.contractId || !rateInfo.rateCardRuleId || rateInfo.rateAmount === null) {
@@ -817,8 +822,8 @@ export class Wh13Service {
         `SELECT id FROM billing_runs
          WHERE warehouse_id = $1
            AND client_id = $2
-           AND period_start_utc = $3::timestamptz
-           AND period_end_utc = $4::timestamptz
+           AND period_start_utc < $4::timestamptz
+           AND period_end_utc > $3::timestamptz
            AND status IN ('approved', 'finalized')`,
         [input.warehouseId, input.clientId, input.periodStartUtc, input.periodEndUtc],
       );
@@ -826,14 +831,14 @@ export class Wh13Service {
         throw new AppError({
           statusCode: 409,
           code: 'CONFLICT',
-          message: 'An approved or finalized billing run already exists for this period.',
+          message: 'An approved or finalized billing run already exists for an overlapping period.',
         });
       }
 
       const contractInfo = await this.resolveActiveContractAndRate(tx, {
         warehouseId: input.warehouseId,
         clientId: input.clientId,
-        asOfDateUtc: input.periodEndUtc.slice(0, 10),
+        asOfDateUtc: toDateOnly(input.periodEndUtc),
         chargeCategory: 'storage',
         activityType: 'storage_daily_unit',
         billingUnit: 'unit',
@@ -897,14 +902,14 @@ export class Wh13Service {
         ],
       );
 
-      // Collect unbilled rated events up to periodEndUtc (captures in-period & late-arriving events)
+      // Collect unbilled rated events in half-open [start, periodEndUtc)
       const eventsRes = await tx.query<BillableEventRow>(
         `SELECT * FROM billable_events
          WHERE warehouse_id = $1
            AND client_id = $2
            AND status = 'rated'
            AND billing_run_id IS NULL
-           AND event_timestamp <= $3::timestamptz
+           AND event_timestamp < $3::timestamptz
          ORDER BY event_timestamp ASC
          FOR UPDATE`,
         [input.warehouseId, input.clientId, input.periodEndUtc],
@@ -945,20 +950,27 @@ export class Wh13Service {
         );
       }
 
-      // Include billable storage snapshots if storage_daily_unit rate exists
+      // Include unbilled storage snapshots in half-open [start, end) and mark them billed
       if (contractInfo.rateCardRuleId && contractInfo.rateAmount !== null) {
-        const storRes = await tx.query<{ total_units: string }>(
-          `SELECT COALESCE(SUM(billable_units), 0)::text AS total_units
-           FROM billing_storage_snapshots
-           WHERE warehouse_id = $1
-             AND client_id = $2
-             AND is_billable_state = true
-             AND snapshot_date_utc >= ($3::timestamptz AT TIME ZONE 'UTC')::date
-             AND snapshot_date_utc <= ($4::timestamptz AT TIME ZONE 'UTC')::date`,
-          [input.warehouseId, input.clientId, input.periodStartUtc, input.periodEndUtc],
+        const storRes = await tx.query<{ billable_units: string }>(
+          `UPDATE billing_storage_snapshots
+           SET billing_run_id = $5
+           WHERE id IN (
+             SELECT id FROM billing_storage_snapshots
+             WHERE warehouse_id = $1
+               AND client_id = $2
+               AND is_billable_state = true
+               AND billing_run_id IS NULL
+               AND snapshot_date_utc >= ($3::timestamptz AT TIME ZONE 'UTC')::date
+               AND snapshot_date_utc < ($4::timestamptz AT TIME ZONE 'UTC')::date
+             FOR UPDATE
+           )
+           RETURNING billable_units::text AS billable_units`,
+          [input.warehouseId, input.clientId, input.periodStartUtc, input.periodEndUtc, runId],
         );
-        const totalUnits = storRes.rows[0]?.total_units ?? '0';
-        if (Number(totalUnits) > 0) {
+        const totalUnitsNum = storRes.rows.reduce((sum, r) => sum + Number(r.billable_units), 0);
+        const totalUnits = String(totalUnitsNum);
+        if (totalUnitsNum > 0) {
           await tx.query(
             `INSERT INTO billing_statement_lines (
               id, statement_id, line_type, billable_event_id, activity_type,
@@ -1273,6 +1285,13 @@ export class Wh13Service {
              version = version + 1,
              updated_at = CURRENT_TIMESTAMP
          WHERE billing_run_id = $1 AND status = 'included_in_run'`,
+        [runId],
+      );
+
+      await tx.query(
+        `UPDATE billing_storage_snapshots
+         SET billing_run_id = NULL
+         WHERE billing_run_id = $1`,
         [runId],
       );
 

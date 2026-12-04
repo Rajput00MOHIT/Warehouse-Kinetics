@@ -115,8 +115,9 @@ describe.skipIf(!hasLiveDb)('WH-04 Live PostgreSQL Migration 0007 & Receiving In
 
   afterAll(async () => {
     if (warehouseId) {
+      await pool.query('DELETE FROM putaway_tasks WHERE receipt_line_id IN (SELECT id FROM receipt_lines WHERE receipt_id IN (SELECT id FROM receipts WHERE warehouse_id = $1))', [warehouseId]).catch(() => {});
       await pool.query('DELETE FROM receipt_discrepancies WHERE receipt_id IN (SELECT id FROM receipts WHERE warehouse_id = $1)', [warehouseId]);
-      await pool.query('DELETE FROM receipt_lines WHERE receipt_id IN (SELECT id FROM receipts WHERE warehouse_id = $1)', [warehouseId]);
+      await pool.query('DELETE FROM receipt_lines WHERE receipt_id IN (SELECT id FROM receipts WHERE warehouse_id = $1)', [warehouseId]).catch(() => {});
       // Note: completed receipts are protected by immutability trigger, so skip deleting completed receipts if trigger fires
       await pool.query('DELETE FROM receipts WHERE warehouse_id = $1 AND status <> $2', [warehouseId, 'completed']).catch(() => {});
       await pool.query('DELETE FROM inbound_orders WHERE warehouse_id = $1', [warehouseId]).catch(() => {});
@@ -733,5 +734,136 @@ describe.skipIf(!hasLiveDb)('WH-04 Live PostgreSQL Migration 0007 & Receiving In
     expect(actions).toEqual(
       expect.arrayContaining(['create', 'line_add', 'update', 'release', 'check_in', 'line_record', 'submit_for_approval', 'discrepancy_resolve', 'complete']),
     );
+  });
+
+  it('P4-02, P4-03, P4-04: reverses received qty on receipt cancel and validates tracking totals and expiry', async () => {
+    const adminHeaders = { 'x-actor-id': actorUserId, 'x-actor-role': 'warehouse_admin' };
+    const ts = Date.now();
+
+    // Create batch-tracked and expiry-tracked products
+    const batchProdRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/products',
+      headers: adminHeaders,
+      payload: { clientId, skuCode: `P403-BATCH-${ts}`, name: 'P403 Batch', baseUom: 'unit', status: 'active', trackBatch: true },
+    });
+    expect(batchProdRes.statusCode).toBe(201);
+    const batchProdId = batchProdRes.json().data.id as string;
+
+    const expProdRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/products',
+      headers: adminHeaders,
+      payload: { clientId, skuCode: `P404-EXP-${ts}`, name: 'P404 Expiry', baseUom: 'unit', status: 'active', trackExpiry: true },
+    });
+    expect(expProdRes.statusCode).toBe(201);
+    const expProdId = expProdRes.json().data.id as string;
+
+    const inRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/inbound',
+      headers: adminHeaders,
+      payload: {
+        warehouseId,
+        clientId,
+        referenceType: 'PO',
+        referenceNumber: `PO-P4-${ts}`,
+        lines: [
+          { productId: batchProdId, expectedUomCode: 'unit', expectedQty: 5 },
+          { productId: expProdId, expectedUomCode: 'unit', expectedQty: 5 },
+        ],
+      },
+    });
+    expect(inRes.statusCode).toBe(201);
+    const inbound = inRes.json().data;
+    const rel = await app.inject({ method: 'POST', url: `/api/v1/inbound/${inbound.id}/release`, headers: adminHeaders, payload: { version: inbound.version } });
+    await app.inject({ method: 'POST', url: `/api/v1/inbound/${inbound.id}/check-in`, headers: adminHeaders, payload: { version: rel.json().data.version } });
+
+    const rec1 = (await app.inject({
+      method: 'POST',
+      url: '/api/v1/receipts',
+      headers: adminHeaders,
+      payload: { warehouseId, clientId, inboundOrderId: inbound.id, receivingLocationId: receivingLocId },
+    })).json().data;
+
+    // P4-03: batch tracking sum != acceptedBaseQty -> 422
+    const badBatch = await app.inject({
+      method: 'POST',
+      url: `/api/v1/receipts/${rec1.id}/lines`,
+      headers: adminHeaders,
+      payload: {
+        inboundLineId: inbound.lines[0].id,
+        productId: batchProdId,
+        countedUomCode: 'unit',
+        countedQty: 5,
+        acceptedQty: 5,
+        expectedReceiptVersion: rec1.version,
+        tracking: [{ batchNumber: 'B-1', qtyBase: 2 }],
+      },
+    });
+    expect(badBatch.statusCode).toBe(422);
+
+    // P4-04: expiry-tracked product with no tracking/expiry -> 422
+    const badExp = await app.inject({
+      method: 'POST',
+      url: `/api/v1/receipts/${rec1.id}/lines`,
+      headers: adminHeaders,
+      payload: {
+        inboundLineId: inbound.lines[1].id,
+        productId: expProdId,
+        countedUomCode: 'unit',
+        countedQty: 5,
+        acceptedQty: 5,
+        expectedReceiptVersion: rec1.version,
+      },
+    });
+    expect(badExp.statusCode).toBe(422);
+
+    // Record valid batch line on rec1, then cancel rec1 -> received qty must reverse to 0
+    const okBatch = await app.inject({
+      method: 'POST',
+      url: `/api/v1/receipts/${rec1.id}/lines`,
+      headers: adminHeaders,
+      payload: {
+        inboundLineId: inbound.lines[0].id,
+        productId: batchProdId,
+        countedUomCode: 'unit',
+        countedQty: 5,
+        acceptedQty: 5,
+        expectedReceiptVersion: rec1.version,
+        tracking: [{ batchNumber: 'B-1', qtyBase: 5 }],
+      },
+    });
+    expect(okBatch.statusCode).toBe(201);
+
+    const rec1Detail = await app.inject({ method: 'GET', url: `/api/v1/receipts/${rec1.id}`, headers: adminHeaders });
+    const cancel1 = await app.inject({
+      method: 'POST',
+      url: `/api/v1/receipts/${rec1.id}/cancel`,
+      headers: adminHeaders,
+      payload: { reason: 'P4-02 cancel reversal test', version: rec1Detail.json().data.version },
+    });
+    expect(cancel1.statusCode).toBe(200);
+
+    const inAfterCancel = await app.inject({ method: 'GET', url: `/api/v1/inbound/${inbound.id}`, headers: adminHeaders });
+    expect(inAfterCancel.json().data.lines[0].receivedAcceptedBaseQty).toBe(0);
+    expect(inAfterCancel.json().data.lines[0].lineStatus).toBe('open');
+
+    // Completing an empty rec2 must NOT complete the inbound order
+    const rec2 = (await app.inject({
+      method: 'POST',
+      url: '/api/v1/receipts',
+      headers: adminHeaders,
+      payload: { warehouseId, clientId, inboundOrderId: inbound.id, receivingLocationId: receivingLocId },
+    })).json().data;
+    const comp2 = await app.inject({
+      method: 'POST',
+      url: `/api/v1/receipts/${rec2.id}/complete`,
+      headers: adminHeaders,
+      payload: { version: rec2.version },
+    });
+    expect(comp2.statusCode).toBe(200);
+    const inAfterEmpty = await app.inject({ method: 'GET', url: `/api/v1/inbound/${inbound.id}`, headers: adminHeaders });
+    expect(inAfterEmpty.json().data.status).not.toBe('completed');
   });
 });

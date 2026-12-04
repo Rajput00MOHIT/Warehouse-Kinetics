@@ -1,3 +1,4 @@
+import type { QueryResultRow } from 'pg';
 import { randomUUID } from 'node:crypto';
 import type {
   ClientShelfLifeRule,
@@ -21,6 +22,7 @@ import type { DbPool } from '../../db/connection.js';
 import { withTransaction } from '../../db/connection.js';
 import { assertWarehouseScope, type RequestPrincipal } from '../../middleware/auth.js';
 import { AppError } from '../../utils/errors.js';
+import { getTodayDateStr } from '../../utils/dates.js';
 import type { AuditActorContext } from '../wh01/wh01.service.js';
 import { Wh08Service } from '../wh08/wh08.service.js';
 
@@ -134,7 +136,7 @@ export class OrderPromiseService {
     };
   }
 
-  private mapRule(r: Record<string, any>): ClientShelfLifeRule {
+  private mapRule(r: QueryResultRow): ClientShelfLifeRule {
     return {
       id: r.id,
       warehouseId: r.warehouse_id,
@@ -151,7 +153,7 @@ export class OrderPromiseService {
     };
   }
 
-  private mapPolicy(r: Record<string, any>): OrderReleasePolicy {
+  private mapPolicy(r: QueryResultRow): OrderReleasePolicy {
     return {
       id: r.id,
       warehouseId: r.warehouse_id,
@@ -170,7 +172,7 @@ export class OrderPromiseService {
     };
   }
 
-  private mapEvaluation(r: Record<string, any>): OrderPromiseEvaluation {
+  private mapEvaluation(r: QueryResultRow): OrderPromiseEvaluation {
     return {
       id: r.id,
       warehouseId: r.warehouse_id,
@@ -195,7 +197,7 @@ export class OrderPromiseService {
     };
   }
 
-  private mapDecision(r: Record<string, any>): OrderReleaseDecision {
+  private mapDecision(r: QueryResultRow): OrderReleaseDecision {
     return {
       id: r.id,
       warehouseId: r.warehouse_id,
@@ -446,13 +448,13 @@ export class OrderPromiseService {
     actorId: string,
     now: Date,
   ): Promise<{
-    order: Record<string, any>;
+    order: QueryResultRow;
     evaluation: OrderPromiseEvaluation;
     workload: WorkloadSnapshot;
     blockingReasons: string[];
     capacityReasons: string[];
   }> {
-    const ordRes = await tx.query<Record<string, any>>(
+    const ordRes = await tx.query(
       `SELECT o.*, w.timezone AS warehouse_timezone
        FROM outbound_orders o
        JOIN warehouses w ON w.id = o.warehouse_id
@@ -465,7 +467,7 @@ export class OrderPromiseService {
     }
     const order = ordRes.rows[0]!;
 
-    const linesRes = await tx.query<Record<string, any>>(
+    const linesRes = await tx.query(
       `SELECT l.*, p.sku_code, p.track_expiry, p.shelf_life_days, p.min_remaining_shelf_life_days
        FROM outbound_order_lines l
        JOIN products p ON p.id = l.product_id
@@ -473,7 +475,7 @@ export class OrderPromiseService {
        ORDER BY l.line_number ASC`,
       [orderId],
     );
-    const policyRes = await tx.query<Record<string, any>>(
+    const policyRes = await tx.query(
       `SELECT * FROM order_release_policies
        WHERE warehouse_id = $1 AND is_active = true AND (client_id = $2 OR client_id IS NULL)
        ORDER BY client_id NULLS LAST
@@ -482,11 +484,16 @@ export class OrderPromiseService {
     );
     const workload = await this.getWorkloadSnapshot(tx, order.warehouse_id);
 
+    const whTzRes = await tx.query<{ timezone: string | null }>(
+      `SELECT timezone FROM warehouses WHERE id = $1`,
+      [order.warehouse_id],
+    );
+    const todayInWh = getTodayDateStr(whTzRes.rows[0]?.timezone, now);
     const policy = policyRes.rows[0] ? this.mapPolicy(policyRes.rows[0]) : null;
     const referenceDateStr =
       toDateStr(order.promised_delivery_date) ??
       toDateStr(order.requested_delivery_date) ??
-      now.toISOString().slice(0, 10);
+      todayInWh;
     const referenceDate = new Date(`${referenceDateStr}T00:00:00.000Z`);
 
     const lineEvaluations: LineShelfLifeEvaluation[] = [];
@@ -502,7 +509,7 @@ export class OrderPromiseService {
       totalOrderedQty = roundQty(totalOrderedQty + orderedQty);
 
       // Resolve client shelf-life rule: SKU-specific -> Client default -> Product MRSL
-      const ruleRes = await tx.query<Record<string, any>>(
+      const ruleRes = await tx.query(
         `SELECT * FROM client_shelf_life_rules
          WHERE warehouse_id = $1 AND client_id = $2 AND is_active = true
            AND (product_id = $3 OR product_id IS NULL)
@@ -533,14 +540,14 @@ export class OrderPromiseService {
         }
       }
 
-      const balRes = await tx.query<Record<string, any>>(
+      const balRes = await tx.query(
         `SELECT on_hand_qty_base, reserved_qty_base, stock_state, expiry_date
          FROM inventory_balances
          WHERE warehouse_id = $1 AND client_id = $2 AND product_id = $3`,
         [order.warehouse_id, order.client_id, line.product_id],
       );
 
-      let eligibleQty = alreadyAllocatedQty;
+      let eligibleQty = 0;
       let belowShelfLifeQty = 0;
       let expiredQty = 0;
       let missingExpiryQty = 0;
@@ -550,6 +557,56 @@ export class OrderPromiseService {
       const overrideApproved = Boolean(line.shelf_life_override_approved_by);
       const allowMissingExpiry = rule?.allowMissingExpiry ?? false;
       const allowOverride = rule?.allowOverride ?? true;
+
+      const classifyStock = (qty: number, expiryDateRaw: string | Date | null): void => {
+        if (!line.track_expiry) {
+          eligibleQty = roundQty(eligibleQty + qty);
+          return;
+        }
+        const expStr = toDateStr(expiryDateRaw);
+        if (!expStr) {
+          if (allowMissingExpiry) {
+            eligibleQty = roundQty(eligibleQty + qty);
+          } else {
+            missingExpiryQty = roundQty(missingExpiryQty + qty);
+          }
+          return;
+        }
+        const remDays = daysBetween(referenceDate, expStr);
+        if (remDays < 0) {
+          expiredQty = roundQty(expiredQty + qty);
+          return;
+        }
+        if (requiredMinDays !== null && remDays < requiredMinDays) {
+          if (overrideApproved && allowOverride) {
+            eligibleQty = roundQty(eligibleQty + qty);
+          } else {
+            belowShelfLifeQty = roundQty(belowShelfLifeQty + qty);
+          }
+          return;
+        }
+        eligibleQty = roundQty(eligibleQty + qty);
+      };
+
+      if (alreadyAllocatedQty > 0) {
+        if (!line.track_expiry) {
+          eligibleQty = roundQty(eligibleQty + alreadyAllocatedQty);
+        } else {
+          const allocRes = await tx.query<{ allocated_base_qty: string | number; expiry_date: Date | string | null }>(
+            `SELECT allocated_base_qty, expiry_date
+             FROM order_allocations
+             WHERE order_line_id = $1 AND status IN ('reserved', 'released_to_picking', 'partially_picked', 'picked')`,
+            [line.id],
+          );
+          if (allocRes.rows.length === 0) {
+            eligibleQty = roundQty(eligibleQty + alreadyAllocatedQty);
+          } else {
+            for (const alloc of allocRes.rows) {
+              classifyStock(Number(alloc.allocated_base_qty), alloc.expiry_date);
+            }
+          }
+        }
+      }
 
       for (const bal of balRes.rows) {
         const onHand = Number(bal.on_hand_qty_base);
@@ -565,37 +622,7 @@ export class OrderPromiseService {
         }
         if (free <= 0) continue;
 
-        if (!line.track_expiry) {
-          eligibleQty = roundQty(eligibleQty + free);
-          continue;
-        }
-
-        const expStr = toDateStr(bal.expiry_date);
-        if (!expStr) {
-          if (allowMissingExpiry) {
-            eligibleQty = roundQty(eligibleQty + free);
-          } else {
-            missingExpiryQty = roundQty(missingExpiryQty + free);
-          }
-          continue;
-        }
-
-        const remDays = daysBetween(referenceDate, expStr);
-        if (remDays < 0) {
-          expiredQty = roundQty(expiredQty + free);
-          continue;
-        }
-
-        if (requiredMinDays !== null && remDays < requiredMinDays) {
-          if (overrideApproved && allowOverride) {
-            eligibleQty = roundQty(eligibleQty + free);
-          } else {
-            belowShelfLifeQty = roundQty(belowShelfLifeQty + free);
-          }
-          continue;
-        }
-
-        eligibleQty = roundQty(eligibleQty + free);
+        classifyStock(free, bal.expiry_date);
       }
 
       const cappedEligible = Math.min(orderedQty, eligibleQty);
@@ -722,7 +749,7 @@ export class OrderPromiseService {
     }
 
     const evalId = randomUUID();
-    const insertedEval = await tx.query<Record<string, any>>(
+    const insertedEval = await tx.query(
       `INSERT INTO order_promise_evaluations (
          id, warehouse_id, client_id, order_id, order_version,
          promise_status, priority_tier, priority_reason, cutoff_status, cutoff_at,
@@ -843,7 +870,7 @@ export class OrderPromiseService {
       }
 
       const decId = randomUUID();
-      const insertedDec = await tx.query<Record<string, any>>(
+      const insertedDec = await tx.query(
         `INSERT INTO order_release_decisions (
            id, warehouse_id, client_id, order_id, evaluation_id,
            decision, priority_tier, priority_reason, shelf_life_result,

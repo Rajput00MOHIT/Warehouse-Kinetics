@@ -47,7 +47,7 @@ describe('SCAN-F05 Camera Barcode Scanning', () => {
     await waitFor(() => {
       expect(screen.getByText('Camera Barcode Detection Unsupported')).toBeTruthy();
       expect(
-        screen.getByText(/Camera access is not supported by your browser|Native barcode detection is not supported/i),
+        screen.getByText(/Camera access is not supported in this browser context|Camera access is not supported by your browser|Native barcode detection is not supported/i),
       ).toBeTruthy();
     });
   });
@@ -62,6 +62,7 @@ describe('SCAN-F05 Camera Barcode Scanning', () => {
     }));
     vi.stubGlobal('BarcodeDetector', mockBarcodeDetector);
 
+    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
     // Mock mediaDevices with NotAllowedError
     const notAllowedErr = new Error('Permission denied');
     notAllowedErr.name = 'NotAllowedError';
@@ -87,7 +88,9 @@ describe('SCAN-F05 Camera Barcode Scanning', () => {
     const mockTrack = { stop: vi.fn() };
     const mockStream = {
       getTracks: vi.fn().mockReturnValue([mockTrack]),
+      getVideoTracks: vi.fn().mockReturnValue([mockTrack]),
     };
+    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
 
     // Stub video play in jsdom
     HTMLMediaElement.prototype.play = vi.fn().mockResolvedValue(undefined);

@@ -318,7 +318,7 @@ export class RoutingService {
     principal: RequestPrincipal,
     input: CalculateRouteInput,
   ): Promise<RouteResult> {
-    const pool = this.requirePool();
+    this.requirePool();
     assertWarehouseScope(principal, input.warehouseId);
     return this.computeRouteForWarehouseLocations(
       input.warehouseId,

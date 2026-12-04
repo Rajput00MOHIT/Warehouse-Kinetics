@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { afterAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config/env.js';
-import { verifyHmacSignature } from '../src/modules/wh15/wh15.crypto.js';
+import { validateOutboundEndpointUrl, verifyHmacSignature } from '../src/modules/wh15/wh15.crypto.js';
 import { Wh15Service } from '../src/modules/wh15/wh15.service.js';
 
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -32,6 +32,36 @@ describe('WMS-PLAT02 Secret Configuration Validation', () => {
     const b64Key = randomBytes(32).toString('base64');
     expect(loadConfig({ NODE_ENV: 'production', INTEGRATION_SECRET_KEY: hexKey }).INTEGRATION_SECRET_KEY).toBe(hexKey);
     expect(loadConfig({ NODE_ENV: 'production', INTEGRATION_SECRET_KEY: b64Key }).INTEGRATION_SECRET_KEY).toBe(b64Key);
+  });
+
+  it('S4 (P5-05): blocks SSRF private, loopback, link-local, metadata, IPv6, and non-HTTP URLs across environments', () => {
+    const blockedUrls = [
+      'http://127.0.0.1/hook',
+      'http://localhost/hook',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://metadata.google.internal/computeMetadata/v1/',
+      'http://10.0.0.1/hook',
+      'http://172.16.0.1/hook',
+      'http://192.168.1.10/hook',
+      'http://100.64.0.1/hook',
+      'http://0.0.0.0/hook',
+      'http://[::1]/hook',
+      'http://[::ffff:127.0.0.1]/hook',
+      'http://[::ffff:169.254.169.254]/hook',
+      'http://[fc00::1]/hook',
+      'http://[fe80::1]/hook',
+      'http://user:pass@example.com/hook',
+      'file:///etc/passwd',
+      'ftp://example.com/hook',
+    ];
+    for (const env of ['development', 'test', 'production']) {
+      for (const url of blockedUrls) {
+        expect(() => validateOutboundEndpointUrl(url, env)).toThrow();
+      }
+    }
+    expect(() => validateOutboundEndpointUrl('http://erp.example.com/hook', 'production')).toThrow();
+    expect(() => validateOutboundEndpointUrl('https://erp.example.com/hook', 'production')).not.toThrow();
+    expect(() => validateOutboundEndpointUrl('https://erp.example.com/hook', 'development')).not.toThrow();
   });
 });
 
@@ -97,6 +127,7 @@ describePg('WMS-PLAT02 Controlled Local HTTP Receiver Outbound Delivery', () => 
     const addr = server.address() as { port: number };
     const receiverUrl = `http://127.0.0.1:${addr.port}/webhook`;
 
+    process.env.ALLOW_TEST_LOOPBACK_WEBHOOKS = 'true';
     try {
       const adminRes = await pool!.query(`SELECT id FROM users WHERE email = 'admin@ops.local' LIMIT 1`);
       const adminId = adminRes.rows[0].id as string;
@@ -211,6 +242,7 @@ describePg('WMS-PLAT02 Controlled Local HTTP Receiver Outbound Delivery', () => 
       expect(slowAtt.rows[0].error_code).toBe('DELIVERY_TIMEOUT');
       expect(slowAtt.rows[0].error_message).not.toContain(signingSecret);
     } finally {
+      delete process.env.ALLOW_TEST_LOOPBACK_WEBHOOKS;
       server.close();
     }
   });

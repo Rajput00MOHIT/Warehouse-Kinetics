@@ -13,7 +13,6 @@ import type {
   DamageTimelineEntry,
   DispositionType,
   ListDamageIncidentsQuery,
-  ReportDamageInput,
 } from '@ops/contracts';
 import type { SqlQueryable } from '../../db/connection.js';
 
@@ -141,7 +140,7 @@ export class DamageRepository {
     warehouseIds?: string[],
   ): Promise<{ items: DamageIncident[]; total: number }> {
     const conditions: string[] = [];
-    const params: any[] = [];
+    const params: unknown[] = [];
     let pIdx = 1;
 
     if (query.warehouseId) {
@@ -488,7 +487,7 @@ export class DamageRepository {
       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
       RETURNING *
     `;
-    const res = await db.query<any>(sql, [
+    const res = await db.query(sql, [
       id,
       incidentId,
       evidence.evidenceType,
@@ -499,7 +498,7 @@ export class DamageRepository {
       evidence.caption ?? null,
       uploadedBy,
     ]);
-    const row = res.rows[0];
+    const row = res.rows[0]!;
     return {
       id: row.id,
       incidentId: row.incident_id,
@@ -522,7 +521,7 @@ export class DamageRepository {
       WHERE de.incident_id = $1
       ORDER BY de.created_at ASC
     `;
-    const res = await db.query<any>(sql, [incidentId]);
+    const res = await db.query(sql, [incidentId]);
     return res.rows.map((row) => ({
       id: row.id,
       incidentId: row.incident_id,
@@ -549,7 +548,7 @@ export class DamageRepository {
       actorId: string;
       actorRole: string;
       notes?: string | null;
-      metadata?: Record<string, any>;
+      metadata?: Record<string, unknown>;
     },
   ): Promise<void> {
     const sql = `
@@ -579,7 +578,7 @@ export class DamageRepository {
       WHERE dt.incident_id = $1
       ORDER BY dt.created_at ASC
     `;
-    const res = await db.query<any>(sql, [incidentId]);
+    const res = await db.query(sql, [incidentId]);
     return res.rows.map((row) => ({
       id: row.id,
       incidentId: row.incident_id,
@@ -612,8 +611,8 @@ export class DamageRepository {
       FROM damage_incidents
       ${pClause}
     `;
-    const res = await db.query<any>(sql, params);
-    const row = res.rows[0];
+    const res = await db.query(sql, params);
+    const row = res.rows[0]!;
     return {
       totalIncidents: row?.total_incidents ?? 0,
       pendingInspection: row?.pending_inspection ?? 0,
@@ -650,7 +649,7 @@ export class DamageRepository {
         AND expiry_date IS NOT DISTINCT FROM $8
       FOR UPDATE
     `;
-    const res = await db.query<any>(sql, [
+    const res = await db.query(sql, [
       warehouseId,
       clientId,
       productId,
@@ -662,9 +661,9 @@ export class DamageRepository {
     ]);
     if (!res.rows[0]) return null;
     return {
-      id: res.rows[0].id,
-      onHandQtyBase: Number(res.rows[0].on_hand_qty_base),
-      reservedQtyBase: Number(res.rows[0].reserved_qty_base),
+      id: res.rows[0]!.id,
+      onHandQtyBase: Number(res.rows[0]!.on_hand_qty_base),
+      reservedQtyBase: Number(res.rows[0]!.reserved_qty_base),
       baseUom: res.rows[0].base_uom,
     };
   }
@@ -709,7 +708,7 @@ export class DamageRepository {
       )
       RETURNING id, on_hand_qty_base, reserved_qty_base
     `;
-    const res = await db.query<any>(insertSql, [
+    const res = await db.query(insertSql, [
       id,
       warehouseId,
       clientId,
@@ -722,9 +721,9 @@ export class DamageRepository {
       expiryDate ?? null,
     ]);
     return {
-      id: res.rows[0].id,
-      onHandQtyBase: Number(res.rows[0].on_hand_qty_base),
-      reservedQtyBase: Number(res.rows[0].reserved_qty_base),
+      id: res.rows[0]!.id,
+      onHandQtyBase: Number(res.rows[0]!.on_hand_qty_base),
+      reservedQtyBase: Number(res.rows[0]!.reserved_qty_base),
     };
   }
 

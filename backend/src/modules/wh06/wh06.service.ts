@@ -33,7 +33,7 @@ import {
   WH06_POST_ROLES,
   WH06_READ_ROLES,
 } from '@ops/contracts';
-import { withTransaction, type DbPool } from '../../db/connection.js';
+import { withTransaction, type DbPool, type SqlQueryable } from '../../db/connection.js';
 import type { RequestPrincipal } from '../../middleware/auth.js';
 import { AppError } from '../../utils/errors.js';
 import type { AuditActorContext } from '../wh01/wh01.service.js';
@@ -72,6 +72,34 @@ function getEffectiveWarehouseIds(
 
 function roundQty(v: number): number {
   return Math.round(v * 10000) / 10000;
+}
+
+export async function assertLocationsNotFrozenForCount(
+  tx: SqlQueryable,
+  warehouseId: string,
+  locationIds: string[],
+): Promise<void> {
+  if (locationIds.length === 0) return;
+  const res = await tx.query<{ id: string }>(
+    `SELECT cf.id
+     FROM count_freezes cf
+     LEFT JOIN locations l ON l.id = ANY($2::uuid[])
+     WHERE cf.warehouse_id = $1
+       AND cf.status = 'active'
+       AND (
+         cf.freeze_scope = 'warehouse'
+         OR (cf.freeze_scope = 'zone' AND l.zone_id IS NOT NULL AND cf.zone_id = l.zone_id)
+       )
+     LIMIT 1`,
+    [warehouseId, locationIds],
+  );
+  if (res.rows.length > 0) {
+    throw new AppError({
+      statusCode: 409,
+      code: 'CONFLICT',
+      message: 'Stock movement or adjustment is blocked because the warehouse or zone has an active cycle count freeze.',
+    });
+  }
 }
 
 export class Wh06Service {
@@ -235,6 +263,15 @@ export class Wh06Service {
 
         const firstReceivedAt =
           ctx.placed_at instanceof Date ? ctx.placed_at.toISOString() : new Date(ctx.placed_at).toISOString();
+
+        const sumSlices = roundQty(slices.reduce((s, sl) => s + sl.qtyBase, 0));
+        if (slices.some((sl) => sl.qtyBase <= 0) || Math.abs(sumSlices - placedBaseQty) > 0.0001) {
+          throw new AppError({
+            statusCode: 422,
+            code: 'VALIDATION_ERROR',
+            message: `Placement tracking slice sum (${sumSlices}) must equal placedBaseQty (${placedBaseQty}).`,
+          });
+        }
 
         let primaryLedgerId: string | null = null;
         for (let i = 0; i < slices.length; i += 1) {
@@ -647,6 +684,8 @@ export class Wh06Service {
       const ctx = await this.opsRepo.getContext(tx, adj.warehouseId, adj.clientId, adj.productId, adj.locationId);
       if (!ctx) throw new AppError({ statusCode: 409, code: 'CONFLICT', message: 'Referenced master data is no longer valid.' });
 
+      await assertLocationsNotFrozenForCount(tx, adj.warehouseId, [adj.locationId]);
+
       const bal = await this.repo.upsertAndLockBalance(tx, {
         warehouseId: adj.warehouseId,
         clientId: adj.clientId,
@@ -1033,26 +1072,28 @@ export class Wh06Service {
         throw new AppError({ statusCode: 403, code: 'PERMISSION_DENIED', message: 'Non-self approval required for cycle count variance.' });
       }
 
-      const variance = line.varianceQtyBase ?? 0;
+      const countedQty = line.finalCountedQtyBase ?? line.countedQtyBase ?? 0;
       let adjustmentId: string | null = null;
       const now = new Date().toISOString();
 
+      const ctx = await this.opsRepo.getContext(tx, line.warehouseId, line.clientId, line.productId, line.locationId);
+      if (!ctx) throw new AppError({ statusCode: 409, code: 'CONFLICT', message: 'Referenced master data inactive.' });
+      const bal = await this.repo.upsertAndLockBalance(tx, {
+        warehouseId: line.warehouseId,
+        clientId: line.clientId,
+        productId: line.productId,
+        locationId: line.locationId,
+        baseUom: ctx.base_uom,
+        stockState: line.stockState,
+        batchNumber: line.batchNumber,
+        serialNumber: line.serialNumber,
+        expiryDate: line.expiryDate,
+        firstReceivedAt: now,
+      });
+      const variance = roundQty(countedQty - bal.onHandQtyBase);
+
       if (Math.abs(variance) > 0.0001) {
-        const ctx = await this.opsRepo.getContext(tx, line.warehouseId, line.clientId, line.productId, line.locationId);
-        if (!ctx) throw new AppError({ statusCode: 409, code: 'CONFLICT', message: 'Referenced master data inactive.' });
-        const bal = await this.repo.upsertAndLockBalance(tx, {
-          warehouseId: line.warehouseId,
-          clientId: line.clientId,
-          productId: line.productId,
-          locationId: line.locationId,
-          baseUom: ctx.base_uom,
-          stockState: line.stockState,
-          batchNumber: line.batchNumber,
-          serialNumber: line.serialNumber,
-          expiryDate: line.expiryDate,
-          firstReceivedAt: now,
-        });
-        const newOnHand = roundQty(bal.onHandQtyBase + variance);
+        const newOnHand = roundQty(countedQty);
         if (newOnHand < bal.reservedQtyBase || newOnHand < 0) {
           throw new AppError({ statusCode: 409, code: 'CONFLICT', message: 'Cycle count variance would result in negative inventory.' });
         }
@@ -1106,6 +1147,7 @@ export class Wh06Service {
 
       const updatedLine = await this.opsRepo.updateCycleCountLine(tx, line.id, {
         lineStatus: 'approved',
+        varianceQtyBase: variance,
         adjustmentId,
         reviewedBy: principal.userId,
         reviewedAt: now,

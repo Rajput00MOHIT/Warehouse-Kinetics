@@ -294,6 +294,26 @@ export class Wh05Service {
 
       const activeExisting = await this.repo.findActiveTaskByReceiptLine(tx, input.receiptLineId);
       if (activeExisting) {
+        const keyRes = await tx.query<{ idempotency_key: string | null }>(
+          `SELECT idempotency_key FROM putaway_tasks WHERE id = $1`,
+          [activeExisting.id],
+        );
+        const existingKey = keyRes.rows[0]?.idempotency_key ?? null;
+        if (
+          existingKey?.startsWith('auto-putaway:') &&
+          activeExisting.status === 'pending' &&
+          !input.idempotencyKey?.startsWith('auto-putaway:')
+        ) {
+          await tx.query(
+            `UPDATE putaway_tasks
+             SET idempotency_key = $2,
+                 planned_location_id = COALESCE($3, planned_location_id),
+                 updated_at = NOW()
+             WHERE id = $1`,
+            [activeExisting.id, input.idempotencyKey ?? null, input.plannedLocationId ?? null],
+          );
+          return (await this.repo.findActiveTaskByReceiptLine(tx, input.receiptLineId)) ?? activeExisting;
+        }
         throw new AppError({
           statusCode: 409,
           code: 'CONFLICT',
@@ -652,14 +672,6 @@ export class Wh05Service {
             message: 'Serial-tracked product requires serialNumber and qtyBase = 1 for every entry.',
           });
         }
-        const sumTracking = roundQty(input.tracking.reduce((s, t) => s + t.qtyBase, 0));
-        if (Math.abs(sumTracking - placedBaseQty) > 0.0001) {
-          throw new AppError({
-            statusCode: 422,
-            code: 'VALIDATION_ERROR',
-            message: `Serial tracking sum (${sumTracking}) must equal placedBaseQty (${placedBaseQty}).`,
-          });
-        }
       }
       if (ctx.track_expiry && (!input.tracking || input.tracking.length === 0 || !input.tracking.every((t) => t.expiryDate))) {
         throw new AppError({
@@ -667,6 +679,30 @@ export class Wh05Service {
           code: 'VALIDATION_ERROR',
           message: 'Product requires expiry date for all placement tracking entries.',
         });
+      }
+      if (input.tracking && input.tracking.length > 0) {
+        if (input.tracking.some((t) => t.qtyBase <= 0)) {
+          throw new AppError({
+            statusCode: 422,
+            code: 'VALIDATION_ERROR',
+            message: 'All placement tracking slice quantities must be positive.',
+          });
+        }
+        if (ctx.base_uom === 'unit' && input.tracking.some((t) => !Number.isInteger(t.qtyBase))) {
+          throw new AppError({
+            statusCode: 422,
+            code: 'VALIDATION_ERROR',
+            message: 'Base UOM "unit" requires integer tracking slice quantities.',
+          });
+        }
+        const sumTracking = roundQty(input.tracking.reduce((s, t) => s + t.qtyBase, 0));
+        if (Math.abs(sumTracking - placedBaseQty) > 0.0001) {
+          throw new AppError({
+            statusCode: 422,
+            code: 'VALIDATION_ERROR',
+            message: `Tracking slice sum (${sumTracking}) must equal placedBaseQty (${placedBaseQty}).`,
+          });
+        }
       }
 
       const { advisoryUsed } = await this.validateDestination(tx, {

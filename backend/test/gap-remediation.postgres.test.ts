@@ -150,6 +150,84 @@ describePg('16-Gap Remediation Postgres Integration Suite', () => {
     await app.close();
   });
 
+  it('S1 (P1-01): blocks warehouse_manager from temp-password, invite-resend, or deactivation on warehouse_admin', async () => {
+    const app = await buildApp({ config, pool });
+    const whRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/warehouses?search=QA-WH-01&page=1&pageSize=10',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    const whId = (whRes.json().data.items.find((w: { code?: string }) => w.code === 'QA-WH-01') ?? whRes.json().data.items[0]).id as string;
+
+    const scopedAdminEmail = `s1-adm-${Date.now()}@ops.local`;
+    const createAdmRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/users',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        email: scopedAdminEmail,
+        fullName: 'Scoped Admin Target',
+        roles: ['warehouse_admin'],
+        hasGlobalWarehouseAccess: false,
+        warehouseIds: [whId],
+        onboardingMode: 'temporary_password',
+      },
+    });
+    expect(createAdmRes.statusCode).toBe(201);
+    const targetAdminId = createAdmRes.json().data.employee.id as string;
+
+    const mgrEmail = `s1-mgr-${Date.now()}@ops.local`;
+    const createMgrRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/users',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        email: mgrEmail,
+        fullName: 'Warehouse Manager Actor',
+        roles: ['warehouse_manager'],
+        hasGlobalWarehouseAccess: false,
+        warehouseIds: [whId],
+        onboardingMode: 'temporary_password',
+      },
+    });
+    expect(createMgrRes.statusCode).toBe(201);
+    const mgrTempPass = createMgrRes.json().data.issuedTemporaryPassword as string;
+
+    const mgrLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: mgrEmail, password: mgrTempPass },
+    });
+    expect(mgrLogin.statusCode).toBe(200);
+    const mgrToken = mgrLogin.json().data.bearerToken as string;
+
+    const tempAttempt = await app.inject({
+      method: 'POST',
+      url: `/api/v1/users/${targetAdminId}/issue-temp-password`,
+      headers: { authorization: `Bearer ${mgrToken}` },
+      payload: {},
+    });
+    expect(tempAttempt.statusCode).toBe(403);
+
+    const inviteAttempt = await app.inject({
+      method: 'POST',
+      url: `/api/v1/users/${targetAdminId}/resend-invite`,
+      headers: { authorization: `Bearer ${mgrToken}` },
+      payload: {},
+    });
+    expect(inviteAttempt.statusCode).toBe(403);
+
+    const deactivateAttempt = await app.inject({
+      method: 'POST',
+      url: `/api/v1/users/${targetAdminId}/deactivate`,
+      headers: { authorization: `Bearer ${mgrToken}` },
+      payload: { reason: 'Unauthorized takeover attempt' },
+    });
+    expect(deactivateAttempt.statusCode).toBe(403);
+
+    await app.close();
+  });
+
   it('GAP-05: binary file upload validates magic bytes and persists content', async () => {
     const app = await buildApp({ config, pool });
     const pngBytes = Buffer.from([
@@ -183,6 +261,84 @@ describePg('16-Gap Remediation Postgres Integration Suite', () => {
     });
     expect(getRes.statusCode).toBe(200);
     expect(getRes.rawPayload).toEqual(pngBytes);
+
+    await app.close();
+  });
+
+  it('S1 (P1-01): blocks warehouse_manager from temp-password, invite-resend, or deactivation on warehouse_admin', async () => {
+    const app = await buildApp({ config, pool });
+    const whRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/warehouses?search=QA-WH-01&page=1&pageSize=10',
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    const whId = (whRes.json().data.items.find((w: { code?: string }) => w.code === 'QA-WH-01') ?? whRes.json().data.items[0]).id as string;
+
+    const scopedAdminEmail = `s1-adm-${Date.now()}@ops.local`;
+    const createAdmRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/users',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        email: scopedAdminEmail,
+        fullName: 'Scoped Admin Target',
+        roles: ['warehouse_admin'],
+        hasGlobalWarehouseAccess: false,
+        warehouseIds: [whId],
+        onboardingMode: 'temporary_password',
+      },
+    });
+    expect(createAdmRes.statusCode).toBe(201);
+    const targetAdminId = createAdmRes.json().data.employee.id as string;
+
+    const mgrEmail = `s1-mgr-${Date.now()}@ops.local`;
+    const createMgrRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/users',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        email: mgrEmail,
+        fullName: 'Warehouse Manager Actor',
+        roles: ['warehouse_manager'],
+        hasGlobalWarehouseAccess: false,
+        warehouseIds: [whId],
+        onboardingMode: 'temporary_password',
+      },
+    });
+    expect(createMgrRes.statusCode).toBe(201);
+    const mgrTempPass = createMgrRes.json().data.issuedTemporaryPassword as string;
+
+    const mgrLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: mgrEmail, password: mgrTempPass },
+    });
+    expect(mgrLogin.statusCode).toBe(200);
+    const mgrToken = mgrLogin.json().data.bearerToken as string;
+
+    const tempAttempt = await app.inject({
+      method: 'POST',
+      url: `/api/v1/users/${targetAdminId}/issue-temp-password`,
+      headers: { authorization: `Bearer ${mgrToken}` },
+      payload: {},
+    });
+    expect(tempAttempt.statusCode).toBe(403);
+
+    const inviteAttempt = await app.inject({
+      method: 'POST',
+      url: `/api/v1/users/${targetAdminId}/resend-invite`,
+      headers: { authorization: `Bearer ${mgrToken}` },
+      payload: {},
+    });
+    expect(inviteAttempt.statusCode).toBe(403);
+
+    const deactivateAttempt = await app.inject({
+      method: 'POST',
+      url: `/api/v1/users/${targetAdminId}/deactivate`,
+      headers: { authorization: `Bearer ${mgrToken}` },
+      payload: { reason: 'Unauthorized takeover attempt' },
+    });
+    expect(deactivateAttempt.statusCode).toBe(403);
 
     await app.close();
   });
@@ -325,5 +481,243 @@ describePg('16-Gap Remediation Postgres Integration Suite', () => {
         credentials: {},
       }),
     ).rejects.toThrow(/Production Shiprocket environment requires/);
+  });
+
+  it('S5 (P3-02): blocks path traversal, dangerous extensions, HTML/SVG smuggling, and MIME mismatches on upload/download', async () => {
+    const { LocalDiskStorageAdapter } = await import('../src/modules/files/storage.adapter.js');
+    const adapter = new LocalDiskStorageAdapter();
+    await expect(adapter.getObject('../etc/passwd')).rejects.toThrow();
+    await expect(adapter.getObject('a/../../etc/passwd')).rejects.toThrow();
+    await expect(adapter.getObject('%2e%2e/etc/passwd')).rejects.toThrow();
+    await expect(adapter.putObject('bad\0key.txt', Buffer.from('x'))).rejects.toThrow();
+
+    const app = await buildApp({ config, pool });
+    const uploadMultipart = async (filename: string, contentType: string, content: Buffer) => {
+      const boundary = `----S5Boundary${Date.now()}${Math.random().toString(16).slice(2)}`;
+      const body = Buffer.concat([
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: ${contentType}\r\n\r\n`),
+        content,
+        Buffer.from(`\r\n--${boundary}--\r\n`),
+      ]);
+      return app.inject({
+        method: 'POST',
+        url: '/api/v1/files/upload',
+        headers: {
+          authorization: `Bearer ${adminToken}`,
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+        },
+        payload: body,
+      });
+    };
+
+    // Dangerous extension blocked even with text/plain MIME
+    const htmlExtRes = await uploadMultipart('evil.html', 'text/plain', Buffer.from('hello'));
+    expect(htmlExtRes.statusCode).toBe(400);
+
+    // HTML/SVG payload smuggled in .txt blocked
+    const htmlBodyRes = await uploadMultipart('notes.txt', 'text/plain', Buffer.from('<script>alert(1)</script>'));
+    expect(htmlBodyRes.statusCode).toBe(400);
+
+    // PNG magic bytes with mismatched .pdf extension / declared MIME blocked
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+    const mismatchRes = await uploadMultipart('fake.pdf', 'application/pdf', pngBytes);
+    expect(mismatchRes.statusCode).toBe(400);
+
+    // Valid CSV uploads and downloads as attachment with nosniff + sandbox CSP
+    const csvRes = await uploadMultipart('report.csv', 'text/csv', Buffer.from('sku,qty\nSKU-1,10\n'));
+    expect(csvRes.statusCode).toBe(201);
+    const csvId = csvRes.json().data.id as string;
+
+    const dlRes = await app.inject({
+      method: 'GET',
+      url: `/api/v1/files/${csvId}/content`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(dlRes.statusCode).toBe(200);
+    expect(dlRes.headers['content-type']).toContain('text/csv');
+    expect(dlRes.headers['content-disposition']).toContain('attachment;');
+    expect(dlRes.headers['x-content-type-options']).toBe('nosniff');
+    expect(dlRes.headers['content-security-policy']).toContain("default-src 'none'");
+
+    await app.close();
+  });
+
+  it('S5, S6, S10, S11: enforces login lockout, blocks invites for deactivated users, and enforces mustChangePassword server-side', async () => {
+    const app = await buildApp({ config, pool });
+    const suffix = `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+
+    // S5 + S11: Create user with temporary password
+    const lockEmail = `s5-s11-${suffix}@ops.local`;
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/users',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        email: lockEmail,
+        fullName: 'Lockout & Temp Pwd User',
+        roles: ['warehouse_admin'],
+        hasGlobalWarehouseAccess: true,
+        onboardingMode: 'temporary_password',
+        temporaryPassword: 'TempPass@123',
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+
+    // S5: 5 failed login attempts lock out even the valid password
+    for (let i = 0; i < 5; i += 1) {
+      const bad = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: { email: lockEmail, password: 'WrongPassword@999' },
+      });
+      expect(bad.statusCode).toBe(401);
+    }
+    const lockedOut = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: lockEmail, password: 'TempPass@123' },
+    });
+    expect(lockedOut.statusCode).toBe(429);
+
+    // S11: Fresh user with temporary password is blocked from non-auth APIs until password is changed
+    const tempEmail = `s11-${suffix}@ops.local`;
+    const createTempRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/users',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        email: tempEmail,
+        fullName: 'Temp Pwd User',
+        roles: ['warehouse_admin'],
+        hasGlobalWarehouseAccess: true,
+        onboardingMode: 'temporary_password',
+        temporaryPassword: 'TempPass@123',
+      },
+    });
+    expect(createTempRes.statusCode).toBe(201);
+
+    const tempLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: tempEmail, password: 'TempPass@123' },
+    });
+    expect(tempLogin.statusCode).toBe(200);
+    const tempToken = tempLogin.json().data.bearerToken as string;
+
+    const blockedApi = await app.inject({
+      method: 'GET',
+      url: '/api/v1/users',
+      headers: { authorization: `Bearer ${tempToken}` },
+    });
+    expect(blockedApi.statusCode).toBe(403);
+
+    const meRes = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      headers: { authorization: `Bearer ${tempToken}` },
+    });
+    expect(meRes.statusCode).toBe(200);
+
+    const changeRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/change-password',
+      headers: { authorization: `Bearer ${tempToken}` },
+      payload: { currentPassword: 'TempPass@123', newPassword: 'NewStrongPass@123' },
+    });
+    expect(changeRes.statusCode).toBe(200);
+
+    const freshLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: tempEmail, password: 'NewStrongPass@123' },
+    });
+    expect(freshLogin.statusCode).toBe(200);
+    const freshToken = freshLogin.json().data.bearerToken as string;
+
+    const allowedApi = await app.inject({
+      method: 'GET',
+      url: '/api/v1/users',
+      headers: { authorization: `Bearer ${freshToken}` },
+    });
+    expect(allowedApi.statusCode).toBe(200);
+
+    // S6: Deactivated user cannot accept invite or receive a resent invite
+    const invEmail = `s6-inv-${suffix}@ops.local`;
+    const invCreate = await app.inject({
+      method: 'POST',
+      url: '/api/v1/users',
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        email: invEmail,
+        fullName: 'Invited Then Deactivated',
+        roles: ['viewer'],
+        hasGlobalWarehouseAccess: true,
+        onboardingMode: 'invite',
+      },
+    });
+    expect(invCreate.statusCode).toBe(201);
+    const invUserId = (invCreate.json().data.employee?.id ?? invCreate.json().data.id) as string;
+    const invToken = invCreate.json().data.issuedInviteToken as string;
+
+    const deactRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/users/${invUserId}/deactivate`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { isActive: false, reason: 'Revoked before onboarding' },
+    });
+    expect(deactRes.statusCode).toBe(200);
+
+    const acceptBlocked = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/accept-invite',
+      payload: { token: invToken, password: 'AttemptReactivate@123' },
+    });
+    expect([400, 403]).toContain(acceptBlocked.statusCode);
+
+    const resendBlocked = await app.inject({
+      method: 'POST',
+      url: `/api/v1/users/${invUserId}/resend-invite`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(resendBlocked.statusCode).toBe(400);
+
+    await app.close();
+  });
+
+  it('Step 13: maps malformed JSON (400), Fastify 4xx (415), Postgres 23505 (409), and 23514/22003 (422) instead of 500', async () => {
+    const app = await buildApp({ config, pool });
+    app.post('/api/v1/__test/pg-err/:kind', async (req) => {
+      const { kind } = req.params as { kind: string };
+      const err = new Error('Simulated DB constraint') as Error & { code?: string };
+      err.code = kind;
+      throw err;
+    });
+
+    const badJson = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      headers: { 'content-type': 'application/json' },
+      payload: '{"email": "broken',
+    });
+    expect(badJson.statusCode).toBe(400);
+
+    const badMedia = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      headers: { 'content-type': 'application/xml' },
+      payload: '<hello/>',
+    });
+    expect(badMedia.statusCode).toBe(415);
+
+    const dupErr = await app.inject({ method: 'POST', url: '/api/v1/__test/pg-err/23505' });
+    expect(dupErr.statusCode).toBe(409);
+
+    const chkErr = await app.inject({ method: 'POST', url: '/api/v1/__test/pg-err/23514' });
+    expect(chkErr.statusCode).toBe(422);
+
+    const numErr = await app.inject({ method: 'POST', url: '/api/v1/__test/pg-err/22003' });
+    expect(numErr.statusCode).toBe(422);
+
+    await app.close();
   });
 });

@@ -171,7 +171,7 @@ export function registerReverseRoutes(
       (request.headers['x-shiprocket-hmac-sha256'] as string | undefined) ??
       (request.headers['x-webhook-signature'] as string | undefined);
     const payload = (request.body ?? {}) as Record<string, unknown>;
-    const rawBody = JSON.stringify(payload);
+    const rawBody = request.rawBody ?? JSON.stringify(payload);
     const data = await service.ingestReverseWebhook({
       accountId: UuidSchema.parse(accountId),
       ...(sig ? { signatureHeader: sig } : {}),

@@ -1,3 +1,4 @@
+import { Wh05Service } from '../wh05/wh05.service.js';
 import type {
   CancelInboundInput,
   CancelReceiptInput,
@@ -1283,7 +1284,7 @@ export class Wh04Service {
     assertHasRole(principal, WH04_RECEIVE_ROLES);
     const pool = this.requirePool();
 
-    return withTransaction(pool, async (tx) => {
+    const updated = await withTransaction(pool, async (tx) => {
       const receipt = await this.repo.lockReceiptForUpdate(tx, receiptId);
       if (!receipt) {
         throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Receipt not found.' });
@@ -1393,6 +1394,41 @@ export class Wh04Service {
 
       return updated;
     });
+
+    // Auto-create putaway tasks for eligible accepted receipt lines
+    try {
+      const linesRes = await pool.query<{ id: string }>(
+        `SELECT id
+         FROM receipt_lines
+         WHERE receipt_id = $1
+           AND putaway_handoff_status = 'awaiting_putaway'
+           AND accepted_base_qty > 0`,
+        [receiptId],
+      );
+      if (linesRes.rows.length > 0) {
+        const wh05Service = new Wh05Service(pool);
+        const autoPrincipal: RequestPrincipal = {
+          ...principal,
+          roles: ['warehouse_admin'],
+          hasGlobalWarehouseAccess: true,
+        };
+        for (const row of linesRes.rows) {
+          await wh05Service.materializeTask(
+            {
+              receiptLineId: row.id,
+              priority: 'normal',
+              idempotencyKey: `auto-putaway:${row.id}`,
+            },
+            autoPrincipal,
+            actor,
+          );
+        }
+      }
+    } catch {
+      // Best-effort auto-materialization; supervisor can still materialize manually
+    }
+
+    return updated;
   }
 
   async cancelReceipt(

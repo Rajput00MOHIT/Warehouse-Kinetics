@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { Wh09Service } from '../wh09/wh09.service.js';
 import type {
   AllocateOrderResult,
   ApproveShelfLifeOverrideInput,
@@ -1018,7 +1019,8 @@ export class Wh08Service {
     actor: AuditActorContext,
   ): Promise<{ order: OutboundOrder; lines: OutboundOrderLine[]; allocations: OrderAllocation[] }> {
     assertHasRole(principal, WH08_MANAGE_ROLES);
-    return withTransaction(this.requirePool(), async (tx) => {
+    const pool = this.requirePool();
+    const result = await withTransaction(pool, async (tx) => {
       const order = await this.repo.findOrderById(tx, orderId, true);
       if (!order) {
         throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Outbound order not found.' });
@@ -1089,6 +1091,21 @@ export class Wh08Service {
         allocations: updatedAllocations.map(mapAllocation),
       };
     });
+
+    // Auto-create pick task on order release
+    try {
+      const wh09Service = new Wh09Service(pool);
+      const autoPrincipal: RequestPrincipal = {
+        ...principal,
+        roles: ['warehouse_admin'],
+        hasGlobalWarehouseAccess: true,
+      };
+      await wh09Service.materializePickTask(autoPrincipal, { orderId }, actor);
+    } catch {
+      // Best-effort auto-materialization
+    }
+
+    return result;
   }
 
   async cancelOrder(

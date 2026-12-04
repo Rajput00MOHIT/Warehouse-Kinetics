@@ -322,15 +322,18 @@ export class CountGovernanceService {
       );
       const policy = polRes.rows[0] ?? null;
 
-      // Read current balance snapshot from authoritative WH-06 inventory_balances
+      // Read all positive balance rows from authoritative WH-06 inventory_balances (preserving batch/serial/expiry per line)
       const balRes = await tx.query<{
         client_id: string;
+        batch_number: string | null;
+        serial_number: string | null;
+        expiry_date: Date | string | null;
         on_hand_qty_base: string | number;
       }>(
-        `SELECT client_id, on_hand_qty_base
+        `SELECT client_id, batch_number, serial_number, expiry_date, on_hand_qty_base
          FROM inventory_balances
-         WHERE warehouse_id = $1 AND product_id = $2 AND location_id = $3 AND stock_state = 'available'
-         LIMIT 1`,
+         WHERE warehouse_id = $1 AND product_id = $2 AND location_id = $3 AND stock_state = 'available' AND on_hand_qty_base > 0
+         ORDER BY batch_number NULLS LAST, expiry_date NULLS LAST, serial_number NULLS LAST`,
         [input.warehouseId, input.productId, input.locationId],
       );
       const prodRes = await tx.query<{ client_id: string }>(
@@ -341,9 +344,8 @@ export class CountGovernanceService {
       if (!clientId) {
         throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Product not found.' });
       }
-      const snapshotQty = Number(balRes.rows[0]?.on_hand_qty_base ?? 0);
 
-      // Materialize blind WH-06 cycle count session + line
+      // Materialize blind WH-06 cycle count session + per-tracking lines
       const sessionId = randomUUID();
       const countNum = `CC-TRG-${Date.now().toString().slice(-6)}-${sessionId.slice(0, 4).toUpperCase()}`;
       await tx.query(
@@ -353,13 +355,31 @@ export class CountGovernanceService {
         [sessionId, countNum, input.warehouseId, clientId, policy ? policy.is_blind : true, actor.actorId],
       );
 
-      await tx.query(
-        `INSERT INTO cycle_count_lines (
-           id, session_id, warehouse_id, client_id, product_id, location_id,
-           stock_state, system_qty_snapshot, line_status
-         ) VALUES ($1, $2, $3, $4, $5, $6, 'available', $7, 'pending')`,
-        [randomUUID(), sessionId, input.warehouseId, clientId, input.productId, input.locationId, snapshotQty],
-      );
+      const lineSnapshots =
+        balRes.rows.length > 0
+          ? balRes.rows
+          : [{ client_id: clientId, batch_number: null, serial_number: null, expiry_date: null, on_hand_qty_base: 0 }];
+
+      for (const snap of lineSnapshots) {
+        await tx.query(
+          `INSERT INTO cycle_count_lines (
+             id, session_id, warehouse_id, client_id, product_id, location_id,
+             stock_state, batch_number, serial_number, expiry_date, system_qty_snapshot, line_status
+           ) VALUES ($1, $2, $3, $4, $5, $6, 'available', $7, $8, $9, $10, 'pending')`,
+          [
+            randomUUID(),
+            sessionId,
+            input.warehouseId,
+            snap.client_id,
+            input.productId,
+            input.locationId,
+            snap.batch_number,
+            snap.serial_number,
+            snap.expiry_date,
+            Number(snap.on_hand_qty_base ?? 0),
+          ],
+        );
+      }
 
       const eventId = randomUUID();
       await tx.query(
@@ -485,6 +505,23 @@ export class CountGovernanceService {
     const pool = this.requirePool();
 
     return withTransaction(pool, async (tx) => {
+      const lineRes = await tx.query<{ id: string; warehouse_id: string; session_id: string }>(
+        `SELECT id, warehouse_id, session_id FROM cycle_count_lines WHERE id = $1`,
+        [input.cycleCountLineId],
+      );
+      const lineRow = lineRes.rows[0];
+      if (!lineRow) {
+        throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Cycle count line not found.' });
+      }
+      this.assertWarehouseAccess(lineRow.warehouse_id, principal);
+      if (lineRow.warehouse_id !== input.warehouseId || lineRow.session_id !== input.sessionId) {
+        throw new AppError({
+          statusCode: 400,
+          code: 'VALIDATION_ERROR',
+          message: 'Cycle count line does not belong to the specified warehouse and session.',
+        });
+      }
+
       const existingRes = await tx.query<{
         id: string;
         counter_one_id: string;

@@ -3,7 +3,6 @@ import type {
   CarrierAccount,
   CarrierBooking,
   CarrierRateQuote,
-  CarrierTrackingEvent,
   CreateCarrierAccountInput,
   ListCarrierBookingsQuery,
   PaginationMeta,

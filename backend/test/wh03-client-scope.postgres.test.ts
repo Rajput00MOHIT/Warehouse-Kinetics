@@ -112,7 +112,19 @@ describePg('WH-03 Warehouse-Scoped Client Catalog Access', () => {
       url: '/api/v1/auth/login',
       payload: { email: scopedEmail, password: 'TestUser@123' },
     });
-    scopedUserToken = scopedLogin.json().data.bearerToken;
+    const pwdChangeRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/change-password',
+      headers: { authorization: `Bearer ${scopedLogin.json().data.bearerToken}` },
+      payload: { currentPassword: 'TestUser@123', newPassword: 'TestUser@1234' },
+    });
+    expect(pwdChangeRes.statusCode).toBe(200);
+    const scopedReLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: scopedEmail, password: 'TestUser@1234' },
+    });
+    scopedUserToken = scopedReLogin.json().data.bearerToken;
 
     // Create inventory_controller with ZERO warehouse assignments directly in DB
     const noWhId = randomUUID();

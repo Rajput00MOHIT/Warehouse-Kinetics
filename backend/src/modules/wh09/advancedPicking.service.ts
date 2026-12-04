@@ -1,3 +1,4 @@
+import type { QueryResultRow } from 'pg';
 import { randomUUID } from 'node:crypto';
 import type {
   AutoBuildWaveInput,
@@ -66,7 +67,7 @@ export class AdvancedPickingService {
     return this.pool;
   }
 
-  private mapRule(r: Record<string, any>): PickStrategyRule {
+  private mapRule(r: QueryResultRow): PickStrategyRule {
     return {
       id: r.id,
       warehouseId: r.warehouse_id,
@@ -85,7 +86,7 @@ export class AdvancedPickingService {
     };
   }
 
-  private mapSegment(r: Record<string, any>): PickTaskZoneSegment {
+  private mapSegment(r: QueryResultRow): PickTaskZoneSegment {
     return {
       id: r.id,
       warehouseId: r.warehouse_id,
@@ -391,7 +392,7 @@ export class AdvancedPickingService {
   ): Promise<{ completedSegment: PickTaskZoneSegment; unlockedSegment: PickTaskZoneSegment | null }> {
     assertHasRole(principal, WH09_EXECUTE_ROLES);
     return withTransaction(this.requirePool(), async (tx) => {
-      const segRes = await tx.query<Record<string, any>>(
+      const segRes = await tx.query(
         `SELECT * FROM pick_task_zone_segments WHERE id = $1 AND pick_task_id = $2 FOR UPDATE`,
         [segmentId, taskId],
       );
@@ -563,7 +564,7 @@ export class AdvancedPickingService {
     assertWarehouseScope(principal, warehouseId);
     const pool = this.requirePool();
 
-    const res = await pool.query<Record<string, any>>(
+    const res = await pool.query(
       `SELECT u.id AS operator_id,
               u.full_name AS operator_name,
               COUNT(DISTINCT CASE WHEN pt.status IN ('completed','short_closed') THEN pt.id END)::int AS tasks_completed,

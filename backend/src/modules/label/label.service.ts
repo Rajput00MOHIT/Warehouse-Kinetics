@@ -27,7 +27,7 @@ import {
 import { AppError } from '../../utils/errors.js';
 import type { RequestPrincipal } from '../../middleware/auth.js';
 import { withTransaction, type DbPool } from '../../db/connection.js';
-import { LabelRepository, type ResolvedEntityData } from './label.repository.js';
+import { LabelRepository } from './label.repository.js';
 
 function assertWarehouseScope(principal: RequestPrincipal, warehouseId: string): void {
   if (principal.hasGlobalWarehouseAccess) return;

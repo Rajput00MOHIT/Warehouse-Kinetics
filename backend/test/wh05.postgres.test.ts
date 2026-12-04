@@ -332,4 +332,96 @@ describe.skipIf(!hasLiveDb)('WH-05 Live PostgreSQL Migration 0009, Triggers & Co
     expect(cancelRes.statusCode).toBe(200);
     expect(cancelRes.json().data.status).toBe('cancelled');
   });
+
+  it('P10-1: rejects batch putaway when tracking slice sum != placedBaseQty and books exact placedBaseQty', async () => {
+    const hAdmin = { 'x-actor-id': adminUserId, 'x-actor-role': 'warehouse_admin' };
+    const batchSkuRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/products',
+      headers: hAdmin,
+      payload: {
+        clientId,
+        skuCode: `P101-BATCH-${Date.now()}`,
+        name: 'P10-1 Batch Product',
+        baseUom: 'unit',
+        status: 'active',
+        environmentType: 'ambient',
+        trackBatch: true,
+      },
+    });
+    expect(batchSkuRes.statusCode).toBe(201);
+    const batchProductId = batchSkuRes.json().data.id as string;
+
+    const inRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/inbound',
+      headers: hAdmin,
+      payload: {
+        warehouseId,
+        clientId,
+        referenceType: 'PO',
+        referenceNumber: `PO-P101-${Date.now()}`,
+        lines: [{ productId: batchProductId, expectedUomCode: 'unit', expectedQty: 10 }],
+      },
+    });
+    expect(inRes.statusCode).toBe(201);
+    const ib = inRes.json().data;
+    const rel = await app.inject({ method: 'POST', url: `/api/v1/inbound/${ib.id}/release`, headers: hAdmin, payload: { version: ib.version } });
+    await app.inject({ method: 'POST', url: `/api/v1/inbound/${ib.id}/check-in`, headers: hAdmin, payload: { version: rel.json().data.version } });
+    const rec = (await app.inject({ method: 'POST', url: '/api/v1/receipts', headers: hAdmin, payload: { warehouseId, clientId, inboundOrderId: ib.id, receivingLocationId: rcvLocId } })).json().data;
+    const rl = (await app.inject({
+      method: 'POST',
+      url: `/api/v1/receipts/${rec.id}/lines`,
+      headers: hAdmin,
+      payload: {
+        inboundLineId: ib.lines[0].id,
+        productId: batchProductId,
+        countedUomCode: 'unit',
+        countedQty: 10,
+        acceptedQty: 10,
+        expectedReceiptVersion: rec.version,
+        tracking: [{ batchNumber: 'BATCH-P101-A', qtyBase: 10 }],
+      },
+    })).json().data;
+    await app.inject({ method: 'POST', url: `/api/v1/receipts/${rec.id}/complete`, headers: hAdmin, payload: { version: rec.version } });
+    const task = (await app.inject({ method: 'POST', url: '/api/v1/putaway/tasks', headers: hAdmin, payload: { receiptLineId: rl.id } })).json().data;
+    const claimed = (await app.inject({ method: 'POST', url: `/api/v1/putaway/tasks/${task.id}/claim`, headers: hAdmin, payload: { version: task.version } })).json().data;
+    const started = (await app.inject({ method: 'POST', url: `/api/v1/putaway/tasks/${task.id}/start`, headers: hAdmin, payload: { version: claimed.version } })).json().data;
+
+    // Place 4 units with tracking slice of 10 -> must be rejected with 422
+    const badPlace = await app.inject({
+      method: 'POST',
+      url: `/api/v1/putaway/tasks/${task.id}/placements`,
+      headers: hAdmin,
+      payload: {
+        actualLocationId: binAId,
+        placedUomCode: 'unit',
+        placedQty: 4,
+        expectedTaskVersion: started.version,
+        tracking: [{ batchNumber: 'BATCH-P101-A', qtyBase: 10 }],
+      },
+    });
+    expect(badPlace.statusCode).toBe(422);
+
+    // Place 4 units with tracking slice of 4 -> 201 and ledger books exactly +4
+    const okPlace = await app.inject({
+      method: 'POST',
+      url: `/api/v1/putaway/tasks/${task.id}/placements`,
+      headers: hAdmin,
+      payload: {
+        actualLocationId: binAId,
+        placedUomCode: 'unit',
+        placedQty: 4,
+        expectedTaskVersion: started.version,
+        tracking: [{ batchNumber: 'BATCH-P101-A', qtyBase: 4 }],
+      },
+    });
+    expect(okPlace.statusCode).toBe(201);
+
+    const balRes = await pool!.query(
+      `SELECT on_hand_qty_base FROM inventory_balances WHERE product_id = $1 AND location_id = $2`,
+      [batchProductId, binAId],
+    );
+    expect(Number(balRes.rows[0].on_hand_qty_base)).toBe(4);
+  });
 });

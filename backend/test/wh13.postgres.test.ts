@@ -421,4 +421,155 @@ describePg('WH-13 Live PostgreSQL HTTP & RBAC Integration (WH13-D01)', () => {
     });
     expect(otherWhRun.statusCode).toBe(403);
   });
+
+  it('P2-01, P2-02, P2-03, P2-07: enforces half-open [start, end) storage billing, overlap check, UTC date conversion, timezone-aware period validation, and environment_filter on re-rate', async () => {
+    const finH = { 'x-actor-id': financeUserId, 'x-actor-role': 'finance_manager' };
+    const mgrH = { 'x-actor-id': managerUserId, 'x-actor-role': 'warehouse_manager' };
+    const ownH = { 'x-actor-id': ownerUserId, 'x-actor-role': 'warehouse_admin' };
+
+    // P2-03: Reversed period across timezone offsets (11:00+05:30 = 05:30Z < 10:00Z) must fail 400
+    const revPeriodRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/billing/runs',
+      headers: finH,
+      payload: {
+        warehouseId,
+        clientId,
+        periodStartUtc: '2026-12-01T10:00:00Z',
+        periodEndUtc: '2026-12-01T11:00:00+05:30',
+        idempotencyKey: `p203-${randomUUID()}`,
+      },
+    });
+    expect(revPeriodRes.statusCode).toBe(400);
+
+    // P2-01: Half-open [start, end) storage snapshots & overlap rejection
+    await app.inject({
+      method: 'POST',
+      url: '/api/v1/billing/storage-snapshots/capture',
+      headers: finH,
+      payload: { warehouseId, clientId, snapshotDateUtc: '2026-12-02' },
+    });
+
+    // Period [2026-12-01, 2026-12-02) must NOT include 2026-12-02 snapshot
+    const runDec1 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/billing/runs',
+      headers: finH,
+      payload: {
+        warehouseId,
+        clientId,
+        periodStartUtc: '2026-12-01T00:00:00.000Z',
+        periodEndUtc: '2026-12-02T00:00:00.000Z',
+        idempotencyKey: `p201-dec1-${randomUUID()}`,
+      },
+    });
+    expect(runDec1.statusCode).toBe(201);
+    const dec1StorageLines = runDec1.json().data.statement.lines.filter(
+      (l: { lineType: string }) => l.lineType === 'storage_accrual',
+    );
+    expect(dec1StorageLines).toHaveLength(0);
+
+    // Period [2026-12-02, 2026-12-03) includes 2026-12-02 snapshot (10 units)
+    const runDec2 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/billing/runs',
+      headers: finH,
+      payload: {
+        warehouseId,
+        clientId,
+        periodStartUtc: '2026-12-02T00:00:00.000Z',
+        periodEndUtc: '2026-12-03T00:00:00.000Z',
+        idempotencyKey: `p201-dec2-${randomUUID()}`,
+      },
+    });
+    expect(runDec2.statusCode).toBe(201);
+    const dec2StorageLines = runDec2.json().data.statement.lines.filter(
+      (l: { lineType: string }) => l.lineType === 'storage_accrual',
+    );
+    expect(dec2StorageLines).toHaveLength(1);
+    expect(dec2StorageLines[0].quantity).toBe(10);
+
+    const appDec2 = await app.inject({
+      method: 'POST',
+      url: `/api/v1/billing/runs/${runDec2.json().data.id}/approve`,
+      headers: ownH,
+      payload: { version: runDec2.json().data.version },
+    });
+    expect(appDec2.statusCode).toBe(200);
+
+    // Overlapping period [2026-12-02T12:00Z, 2026-12-04T00:00Z) must be rejected with 409
+    const overlapRun = await app.inject({
+      method: 'POST',
+      url: '/api/v1/billing/runs',
+      headers: finH,
+      payload: {
+        warehouseId,
+        clientId,
+        periodStartUtc: '2026-12-02T12:00:00.000Z',
+        periodEndUtc: '2026-12-04T00:00:00.000Z',
+        idempotencyKey: `p201-ovl-${randomUUID()}`,
+      },
+    });
+    expect(overlapRun.statusCode).toBe(409);
+
+    // P2-02: IST timestamp '2026-01-01T01:00:00+05:30' is '2025-12-31' UTC (before contract effective_date '2026-01-01') -> held_missing_rate
+    const istEvt = await app.inject({
+      method: 'POST',
+      url: '/api/v1/billing/events/ingest',
+      headers: mgrH,
+      payload: {
+        warehouseId,
+        clientId,
+        sourceModule: 'wh09',
+        sourceEntityType: 'pick_execution',
+        sourceEntityId: randomUUID(),
+        activityType: 'picking',
+        quantity: 1,
+        eventTimestamp: '2026-01-01T01:00:00+05:30',
+        idempotencyKey: `p202-${randomUUID()}`,
+      },
+    });
+    expect(istEvt.statusCode).toBe(201);
+    expect(istEvt.json().data.status).toBe('held_missing_rate');
+
+    // P2-07: environmentFilter persisted on held event and applied during re-rate (chilled 7.00 vs generic 2.00)
+    const chilledEvt = await app.inject({
+      method: 'POST',
+      url: '/api/v1/billing/events/ingest',
+      headers: mgrH,
+      payload: {
+        warehouseId,
+        clientId,
+        sourceModule: 'wh13',
+        sourceEntityType: 'vas_task',
+        sourceEntityId: randomUUID(),
+        activityType: 'vas_manual',
+        billingUnit: 'hour',
+        environmentFilter: 'chilled',
+        quantity: 1,
+        eventTimestamp: '2026-12-02T10:00:00.000Z',
+        idempotencyKey: `p207-${randomUUID()}`,
+      },
+    });
+    expect(chilledEvt.statusCode).toBe(201);
+    expect(chilledEvt.json().data.status).toBe('held_missing_rate');
+
+    await pool.query(
+      `INSERT INTO rate_card_rules (
+         id, contract_id, charge_category, activity_type, billing_unit, environment_filter, rate_amount, scope_key
+       ) VALUES
+         ($1, $3, 'special', 'vas_manual', 'hour', NULL, 2.0000, 'special:vas_manual:hour:__ALL__'),
+         ($2, $3, 'special', 'vas_manual', 'hour', 'chilled', 7.0000, 'special:vas_manual:hour:chilled')`,
+      [randomUUID(), randomUUID(), contractId],
+    );
+
+    const rerateRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/billing/events/${chilledEvt.json().data.id}/re-rate`,
+      headers: mgrH,
+    });
+    expect(rerateRes.statusCode).toBe(200);
+    expect(rerateRes.json().data.status).toBe('rated');
+    expect(rerateRes.json().data.rateAmount).toBe(7);
+  });
 });

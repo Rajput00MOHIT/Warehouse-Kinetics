@@ -1,3 +1,4 @@
+import type { Role } from '@ops/contracts';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -35,7 +36,7 @@ describePg('WMS-PORTAL01: Client Portal Expansion Live PostgreSQL Integration Te
       userId: actorId,
       email: 'test@ops.local',
       fullName: 'Test Actor',
-      roles: [actorRole as any],
+      roles: [actorRole as Role],
       hasGlobalWarehouseAccess: global,
       warehouseIds: actorRole === 'client_user' ? [] : [warehouseId],
       ...(clientIdsHeader ? { clientIds: clientIdsHeader.split(',').filter(Boolean) } : {}),
@@ -551,7 +552,7 @@ describePg('WMS-PORTAL01: Client Portal Expansion Live PostgreSQL Integration Te
       headers: { 'x-actor-id': clientAUserId, 'x-actor-role': 'client_user', 'x-global-warehouse-access': 'false' },
     });
     expect(listRes.statusCode).toBe(200);
-    const stmtIds = listRes.json().data.items.map((s: any) => s.id);
+    const stmtIds = listRes.json().data.items.map((s: { id: string }) => s.id);
     expect(stmtIds).toContain(finalizedStmtId);
     expect(stmtIds).not.toContain(draftStmtId);
 
@@ -648,7 +649,7 @@ describePg('WMS-PORTAL01: Client Portal Expansion Live PostgreSQL Integration Te
       headers: { 'x-actor-id': clientAUserId, 'x-actor-role': 'client_user', 'x-global-warehouse-access': 'false' },
     });
     expect(docRes.statusCode).toBe(200);
-    expect(docRes.json().data.items.some((d: any) => d.source === 'rma_evidence')).toBe(true);
+    expect(docRes.json().data.items.some((d: { source: string }) => d.source === 'rma_evidence')).toBe(true);
 
     // 2. Notification category filter & mark-all-read
     const catRes = await app.inject({
@@ -676,7 +677,7 @@ describePg('WMS-PORTAL01: Client Portal Expansion Live PostgreSQL Integration Te
         name: 'Acme Storefront Webhook',
         connectorType: 'outbound_webhook',
         authMode: 'hmac_and_api_key',
-        endpointUrl: 'http://127.0.0.1:9999/webhook',
+        endpointUrl: 'https://acme.example.com/webhook',
         subscribedEvents: ['order.dispatched'],
       },
     });

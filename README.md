@@ -1,41 +1,51 @@
-# Warehouse Management, Operations Intelligence & Supply Chain Platform
+# Warehouse Kinetics
 
-**Current Phase:** Phase 0 — Product Workspace, Architecture Foundation & Design System Research  
-**Status:** Foundation Complete (No operational warehouse modules implemented yet)
+Multi-tenant 3PL Warehouse Management System (WMS) built as a TypeScript monorepo with a Fastify + PostgreSQL API, a React operations/client-portal web app, and a handheld barcode-scanning web app.
 
-## Workspace Structure
+## Workspaces
 
-- `frontend/` — React + Vite + TypeScript frontend (Application Shell & Design System Showcase)
-- `backend/` — Fastify + TypeScript modular backend foundation (`/api/v1/health`)
-- `packages/contracts/` — Shared Zod schemas, error envelopes, pagination contracts, and identifiers
-- `packages/ui/` — Semantic design tokens (`tokens.css`) and reusable enterprise UI components
-- `docs/` — Architecture overview, ADRs, design system docs, Mobbin research log, and roadmap
+| Workspace | Package | Purpose |
+|---|---|---|
+| `packages/contracts` | `@ops/contracts` | Shared Zod schemas, TypeScript types, RBAC role lists, label SVG/ZPL/HTML helpers |
+| `packages/ui` | `@ops/ui` | Shared React UI primitives, layout tokens, tables, drawers, and toasts |
+| `backend` | `@ops/api` | Fastify 5 REST API (`/api/v1`), PostgreSQL repositories, migrations (`0001`–`0048`), job scheduler |
+| `frontend` | `@ops/web` | Main operations web application & Client Portal (`/portal`) |
+| `scan-web` | `@ops/scan-web` | Handheld operator scan web app with camera barcode scanning & offline queue |
 
 ## Quick Start
 
+1. **Install dependencies:**
+   ```bash
+   npm ci
+   ```
+2. **Configure environment (`backend/.env`):**
+   Set `DATABASE_URL` (PostgreSQL 16+), `SESSION_SECRET`, `INTEGRATION_SECRET_KEY`, and optionally `DEV_SEED_PASSWORD`.
+3. **Run database migrations & seed (non-production only):**
+   ```bash
+   npm run migrate -w @ops/api
+   npm run seed -w @ops/api        # or: npm run seed:qa -w @ops/api
+   ```
+   Both seed scripts refuse `NODE_ENV=production` and use `process.env.DEV_SEED_PASSWORD ?? 'OpsDev@2026!'` for `admin@ops.local`.
+4. **Start dev servers:**
+   ```bash
+   npm run dev        # @ops/api + @ops/web
+   npm run dev:scan   # @ops/scan-web
+   ```
+
+## Build, Lint, Typecheck & Test
+
 ```bash
-npm install
-cp backend/.env.example backend/.env
-cp frontend/.env.example frontend/.env
-npm run build
-npm run dev
+npm run build        # Builds @ops/contracts, @ops/ui, @ops/api, @ops/web, @ops/scan-web
+npm run typecheck    # Builds @ops/contracts & @ops/ui first, then typechecks all workspaces
+npx eslint .         # Lint entire monorepo (0 errors)
+
+npm test -w @ops/contracts
+npm test -w @ops/ui
+npm test -w @ops/scan-web
+npm test -w @ops/web
+REQUIRE_DB_TESTS=true npm test -w @ops/api   # Fails if DATABASE_URL is missing
 ```
 
-Or run them separately:
+## Documentation
 
-```bash
-npm run dev:backend
-npm run dev:frontend
-```
-
-- Frontend: `http://localhost:5173`
-- Backend Health Check: `http://localhost:4000/api/v1/health`
-
-## Verification Commands
-
-```bash
-npm run typecheck
-npm run lint
-npm run test
-npm run build
-```
+See [docs/README.md](./docs/README.md) for architecture, security/RBAC, end-to-end operations workflows, and the 19-step audit remediation summary.

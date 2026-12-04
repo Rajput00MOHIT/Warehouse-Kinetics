@@ -145,8 +145,7 @@ export async function listMaintenanceLogs(query: {
     `/api/v1/equipment/maintenance?${qs.toString()}`,
   );
 
-  if (Array.isArray(res)) return res;
-  return (res as any).items ?? [];
+  return Array.isArray(res) ? res : (res.items ?? []);
 }
 
 export async function getEquipmentSummary(warehouseId?: string): Promise<EquipmentSummary> {

@@ -1,3 +1,4 @@
+import type { Role } from '@ops/contracts';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -30,7 +31,7 @@ describePg('WMS-LABOUR01: Labour & Shift Management Live PostgreSQL Integration 
     const whHeader = req.headers['x-warehouse-ids'] as string | undefined;
     req.principal = {
       userId: actorId,
-      roles: [actorRole as any],
+      roles: [actorRole as Role],
       hasGlobalWarehouseAccess: global,
       warehouseIds: whHeader ? whHeader.split(',') : [warehouseId],
     };
@@ -152,7 +153,7 @@ describePg('WMS-LABOUR01: Labour & Shift Management Live PostgreSQL Integration 
       expect(res.statusCode).toBe(200);
       const body = JSON.parse(res.body);
       expect(Array.isArray(body.data.items)).toBe(true);
-      const found = body.data.items.find((w: any) => w.userId === worker1UserId);
+      const found = body.data.items.find((w: { userId: string }) => w.userId === worker1UserId);
       expect(found).toBeDefined();
       expect(found.badgeNumber).toBe(`BADGE-${suffix}-1`);
       expect(found.primaryRole).toBe('picking_operator');
@@ -315,7 +316,7 @@ describePg('WMS-LABOUR01: Labour & Shift Management Live PostgreSQL Integration 
           },
         });
         const schedule = JSON.parse(scheduleRes.body).data;
-        const a1 = schedule.assignments.find((a: any) => a.userId === worker1UserId);
+        const a1 = schedule.assignments.find((a: { userId: string }) => a.userId === worker1UserId);
         assignmentId = a1.id;
       });
 
@@ -409,7 +410,7 @@ describePg('WMS-LABOUR01: Labour & Shift Management Live PostgreSQL Integration 
           },
         });
         const schedule = JSON.parse(scheduleRes.body).data;
-        const a2 = schedule.assignments.find((a: any) => a.userId === worker2UserId);
+        const a2 = schedule.assignments.find((a: { userId: string }) => a.userId === worker2UserId);
 
         const res = await app.inject({
           method: 'PATCH',

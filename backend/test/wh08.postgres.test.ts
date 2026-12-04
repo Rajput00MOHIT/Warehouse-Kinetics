@@ -708,4 +708,82 @@ describePg('WH-08 Live PostgreSQL Migration 0012, Order Fulfillment, Allocation 
     expect(eventsRes.statusCode).toBe(200);
     expect(eventsRes.json().data.items.length).toBe(3); // allocate, unallocate, re-allocate
   });
+
+  it('P9-01: allocates an order with two lines for the same SKU from a single balance without 409', async () => {
+    const h = { 'x-actor-id': coordinatorUserId, 'x-actor-role': 'inventory_controller' };
+    const adminH = { 'x-actor-id': adminUserId, 'x-actor-role': 'warehouse_admin' };
+    const dupProd = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/products',
+        headers: adminH,
+        payload: {
+          clientId,
+          skuCode: `SKU8-DUPLINE-${Date.now()}`,
+          name: 'Dup Line SKU',
+          baseUom: 'unit',
+          pickingRule: 'FIFO',
+          status: 'active',
+        },
+      })
+    ).json().data;
+    const balId = await seedAvailableBalance({
+      productId: dupProd.id,
+      locationId: pickBinAId,
+      qty: 10,
+      firstReceivedAt: '2025-06-01T00:00:00.000Z',
+    });
+
+    const created = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/orders',
+        headers: h,
+        payload: {
+          warehouseId,
+          clientId,
+          orderReference: `REF-P901-${randomUUID().slice(0, 8)}`,
+          allowPartialAllocation: false,
+          lines: [
+            { productId: dupProd.id, orderedQty: 3 },
+            { productId: dupProd.id, orderedQty: 4 },
+          ],
+        },
+      })
+    ).json().data;
+
+    const conf = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${created.order.id}/confirm`,
+      headers: h,
+      payload: { version: created.order.version },
+    });
+    expect(conf.statusCode).toBe(200);
+
+    const alloc = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${created.order.id}/allocate`,
+      headers: h,
+      payload: { version: conf.json().data.version },
+    });
+    expect(alloc.statusCode).toBe(200);
+    expect(alloc.json().data.order.status).toBe('allocated');
+
+    const balRow = await pool.query(`SELECT reserved_qty_base FROM inventory_balances WHERE id = $1`, [balId]);
+    expect(Number(balRow.rows[0].reserved_qty_base)).toBe(7);
+  });
+
+  it('P9-06 & P9-07: returns pg DATE as string without timezone shift and computes today in warehouse timezone', async () => {
+    const { getTodayDateStr, daysBetweenDateStrings } = await import('../src/utils/dates.js');
+    const dateRes = await pool.query<{ d: unknown }>(`SELECT '2026-12-15'::date AS d`);
+    expect(typeof dateRes.rows[0]!.d).toBe('string');
+    expect(dateRes.rows[0]!.d).toBe('2026-12-15');
+
+    // At 20:00 UTC on Dec 3, it is already Dec 4 (01:30 AM) in Asia/Kolkata
+    const utcEvening = new Date('2026-12-03T20:00:00.000Z');
+    expect(getTodayDateStr('UTC', utcEvening)).toBe('2026-12-03');
+    expect(getTodayDateStr('Asia/Kolkata', utcEvening)).toBe('2026-12-04');
+    // Stock expiring on Dec 3 is already expired (-1 days) in Asia/Kolkata at 20:00 UTC
+    expect(daysBetweenDateStrings(getTodayDateStr('Asia/Kolkata', utcEvening), '2026-12-03')).toBe(-1);
+  });
 });

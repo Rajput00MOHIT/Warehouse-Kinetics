@@ -1,3 +1,4 @@
+import type { QueryResultRow } from 'pg';
 import { randomUUID } from 'node:crypto';
 import type {
   CreateSupplierReturnInput,
@@ -41,7 +42,7 @@ export class SupplierReturnsService {
     return this.pool;
   }
 
-  private mapLine(r: Record<string, any>): SupplierReturnLine {
+  private mapLine(r: QueryResultRow): SupplierReturnLine {
     return {
       id: r.id,
       supplierReturnId: r.supplier_return_id,
@@ -59,7 +60,7 @@ export class SupplierReturnsService {
     };
   }
 
-  private mapOrder(r: Record<string, any>, lines?: SupplierReturnLine[]): SupplierReturnOrder {
+  private mapOrder(r: QueryResultRow, lines?: SupplierReturnLine[]): SupplierReturnOrder {
     return {
       id: r.id,
       returnNumber: r.return_number,
@@ -222,7 +223,7 @@ export class SupplierReturnsService {
   ): Promise<SupplierReturnOrder> {
     assertHasRole(principal, WH12_MANAGE_ROLES);
     return withTransaction(this.requirePool(), async (tx) => {
-      const ordRes = await tx.query<Record<string, any>>(
+      const ordRes = await tx.query(
         `SELECT * FROM supplier_return_orders WHERE id = $1 FOR UPDATE`,
         [id],
       );
@@ -273,7 +274,7 @@ export class SupplierReturnsService {
   ): Promise<SupplierReturnOrder> {
     assertHasRole(principal, WH12_EXECUTE_ROLES);
     return withTransaction(this.requirePool(), async (tx) => {
-      const ordRes = await tx.query<Record<string, any>>(
+      const ordRes = await tx.query(
         `SELECT * FROM supplier_return_orders WHERE id = $1 FOR UPDATE`,
         [id],
       );
@@ -294,7 +295,7 @@ export class SupplierReturnsService {
         });
       }
 
-      const linesRes = await tx.query<Record<string, any>>(
+      const linesRes = await tx.query(
         `SELECT l.*, p.base_uom
          FROM supplier_return_lines l
          JOIN products p ON p.id = l.product_id
@@ -303,7 +304,7 @@ export class SupplierReturnsService {
       );
 
       for (const line of linesRes.rows) {
-        const balRes = await tx.query<Record<string, any>>(
+        const balRes = await tx.query(
           `SELECT id, on_hand_qty_base, reserved_qty_base, serial_number, expiry_date
            FROM inventory_balances
            WHERE warehouse_id = $1 AND client_id = $2 AND product_id = $3
@@ -413,7 +414,7 @@ export class SupplierReturnsService {
   ): Promise<SupplierReturnOrder> {
     assertHasRole(principal, WH12_MANAGE_ROLES);
     return withTransaction(this.requirePool(), async (tx) => {
-      const ordRes = await tx.query<Record<string, any>>(
+      const ordRes = await tx.query(
         `SELECT * FROM supplier_return_orders WHERE id = $1 FOR UPDATE`,
         [id],
       );
@@ -461,7 +462,7 @@ export class SupplierReturnsService {
   ): Promise<SupplierReturnOrder> {
     assertHasRole(principal, WH12_MANAGE_ROLES);
     return withTransaction(this.requirePool(), async (tx) => {
-      const ordRes = await tx.query<Record<string, any>>(
+      const ordRes = await tx.query(
         `SELECT * FROM supplier_return_orders WHERE id = $1 FOR UPDATE`,
         [id],
       );

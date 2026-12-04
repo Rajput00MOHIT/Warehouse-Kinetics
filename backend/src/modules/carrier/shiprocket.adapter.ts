@@ -33,6 +33,15 @@ export function mapShiprocketStatus(rawStatus: string): CarrierTrackingStatus {
   return 'in_transit';
 }
 
+function escapeXml(value: string | null | undefined): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function buildShippingLabelSvg(params: {
   shipmentNumber: string;
   awb: string;
@@ -44,13 +53,13 @@ function buildShippingLabelSvg(params: {
   const barcode = generateCode128Svg(params.awb, { height: 54, barWidth: 1.5, includeText: false });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="384" height="240" viewBox="0 0 384 240">
   <rect width="384" height="240" fill="#ffffff" stroke="#0f172a" stroke-width="2"/>
-  <text x="16" y="26" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#0f172a">SHIPROCKET EXPRESS (${params.serviceCode})</text>
+  <text x="16" y="26" font-family="Helvetica, Arial, sans-serif" font-size="14" font-weight="bold" fill="#0f172a">SHIPROCKET EXPRESS (${escapeXml(params.serviceCode)})</text>
   <line x1="16" y1="36" x2="368" y2="36" stroke="#cbd5e1" stroke-width="1"/>
-  <text x="16" y="56" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#475569">SHIP TO: ${params.consigneeName}</text>
-  <text x="16" y="74" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#475569">${params.city} - ${params.postalCode}</text>
-  <text x="16" y="96" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#0f172a">WMS Ref: ${params.shipmentNumber}</text>
+  <text x="16" y="56" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#475569">SHIP TO: ${escapeXml(params.consigneeName)}</text>
+  <text x="16" y="74" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#475569">${escapeXml(params.city)} - ${escapeXml(params.postalCode)}</text>
+  <text x="16" y="96" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#0f172a">WMS Ref: ${escapeXml(params.shipmentNumber)}</text>
   <g transform="translate(62, 112)">${barcode}</g>
-  <text x="192" y="196" text-anchor="middle" font-family="monospace" font-size="13" font-weight="bold" fill="#0f172a">AWB: ${params.awb}</text>
+  <text x="192" y="196" text-anchor="middle" font-family="monospace" font-size="13" font-weight="bold" fill="#0f172a">AWB: ${escapeXml(params.awb)}</text>
 </svg>`;
 }
 
@@ -67,12 +76,12 @@ function buildReverseLabelSvg(params: {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="384" height="250" viewBox="0 0 384 250">
   <rect width="384" height="250" fill="#ffffff" stroke="#0f172a" stroke-width="2"/>
   <rect x="0" y="0" width="384" height="32" fill="#0f172a"/>
-  <text x="16" y="21" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#ffffff">REVERSE RETURN · SHIPROCKET (${params.serviceCode})</text>
-  <text x="16" y="52" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#475569">PICKUP FROM: ${params.pickupCity}</text>
-  <text x="16" y="70" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="bold" fill="#0f172a">RETURN TO: ${params.returnWarehouseName} (${params.returnPostalCode})</text>
-  <text x="16" y="90" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#0f172a">RMA: ${params.rmaNumber}  |  Ref: ${params.reverseShipmentNumber}</text>
+  <text x="16" y="21" font-family="Helvetica, Arial, sans-serif" font-size="13" font-weight="bold" fill="#ffffff">REVERSE RETURN · SHIPROCKET (${escapeXml(params.serviceCode)})</text>
+  <text x="16" y="52" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#475569">PICKUP FROM: ${escapeXml(params.pickupCity)}</text>
+  <text x="16" y="70" font-family="Helvetica, Arial, sans-serif" font-size="11" font-weight="bold" fill="#0f172a">RETURN TO: ${escapeXml(params.returnWarehouseName)} (${escapeXml(params.returnPostalCode)})</text>
+  <text x="16" y="90" font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#0f172a">RMA: ${escapeXml(params.rmaNumber)}  |  Ref: ${escapeXml(params.reverseShipmentNumber)}</text>
   <g transform="translate(62, 108)">${barcode}</g>
-  <text x="192" y="198" text-anchor="middle" font-family="monospace" font-size="13" font-weight="bold" fill="#0f172a">AWB: ${params.awb}</text>
+  <text x="192" y="198" text-anchor="middle" font-family="monospace" font-size="13" font-weight="bold" fill="#0f172a">AWB: ${escapeXml(params.awb)}</text>
 </svg>`;
 }
 

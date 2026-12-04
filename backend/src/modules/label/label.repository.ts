@@ -1,7 +1,5 @@
 import type {
   CreateLabelTemplateInput,
-  GenerateLabelInput,
-  GeneratedLabel,
   LabelEntityType,
   LabelFormat,
   LabelPrintLog,
@@ -11,12 +9,6 @@ import type {
   ListPrintLogsQuery,
   PrintLabelInput,
   UpdateLabelTemplateInput,
-} from '@ops/contracts';
-import {
-  generateCode128Svg,
-  generateQrSvg,
-  generateZplLabel,
-  renderLabelHtml,
 } from '@ops/contracts';
 import type { SqlQueryable } from '../../db/connection.js';
 
@@ -50,7 +42,7 @@ export interface LabelPrintLogDbRow {
   printed_by_name?: string;
   is_reprint: boolean;
   reprint_reason: string | null;
-  metadata: any;
+  metadata: Record<string, unknown>;
   created_at: string | Date;
 }
 
@@ -86,7 +78,7 @@ export function mapPrintLogRow(row: LabelPrintLogDbRow): LabelPrintLog {
     printedBy: row.printed_by,
     printedByName: row.printed_by_name,
     isReprint: row.is_reprint,
-    reprintReason: (row.reprint_reason as any) || null,
+    reprintReason: (row.reprint_reason as LabelPrintLog['reprintReason']) || null,
     metadata: typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata || {},
     createdAt: new Date(row.created_at).toISOString(),
   };
@@ -100,7 +92,7 @@ export interface ResolvedEntityData {
   subtitle?: string;
   barcodeValue: string;
   qrPayload?: string | null;
-  metadata: Record<string, any>;
+  metadata: Record<string, unknown>;
 }
 
 export class LabelRepository {
@@ -122,7 +114,7 @@ export class LabelRepository {
             AND (l.id::text = $2 OR l.location_code = $2)
           LIMIT 1
         `;
-        const res = await db.query<any>(sql, [warehouseId, entityId]);
+        const res = await db.query(sql, [warehouseId, entityId]);
         const loc = res.rows[0];
         if (!loc) return null;
 
@@ -155,7 +147,7 @@ export class LabelRepository {
           WHERE p.id::text = $1 OR p.sku_code = $1
           LIMIT 1
         `;
-        const res = await db.query<any>(sql, [entityId]);
+        const res = await db.query(sql, [entityId]);
         const prod = res.rows[0];
         if (!prod) return null;
 
@@ -191,7 +183,7 @@ export class LabelRepository {
             AND (pkg.id::text = $2 OR pkg.package_number = $2 OR pkg.lpn_code = $2)
           LIMIT 1
         `;
-        const res = await db.query<any>(sql, [warehouseId, entityId]);
+        const res = await db.query(sql, [warehouseId, entityId]);
         const pkg = res.rows[0];
         if (!pkg) return null;
 
@@ -225,7 +217,7 @@ export class LabelRepository {
             AND (eq.id::text = $2 OR eq.asset_tag = $2)
           LIMIT 1
         `;
-        const res = await db.query<any>(sql, [warehouseId, entityId]);
+        const res = await db.query(sql, [warehouseId, entityId]);
         const eq = res.rows[0];
         if (!eq) return null;
 
@@ -256,7 +248,7 @@ export class LabelRepository {
             AND (gp.id::text = $2 OR gp.pass_number = $2)
           LIMIT 1
         `;
-        const res = await db.query<any>(sql, [warehouseId, entityId]);
+        const res = await db.query(sql, [warehouseId, entityId]);
         const gp = res.rows[0];
         if (!gp) return null;
 
@@ -429,7 +421,7 @@ export class LabelRepository {
     printedBy: string,
     input: PrintLabelInput,
     entityReference: string,
-    metadata: Record<string, any>,
+    metadata: Record<string, unknown>,
   ): Promise<LabelPrintLog> {
     const sql = `
       INSERT INTO label_print_logs (

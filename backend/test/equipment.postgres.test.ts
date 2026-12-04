@@ -1,3 +1,4 @@
+import type { Role } from '@ops/contracts';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -29,7 +30,7 @@ describePg('WMS-EQUIP01: Equipment & Asset Management Live PostgreSQL Integratio
     const whHeader = req.headers['x-warehouse-ids'] as string | undefined;
     req.principal = {
       userId: actorId,
-      roles: [actorRole as any],
+      roles: [actorRole as Role],
       hasGlobalWarehouseAccess: global,
       warehouseIds: whHeader ? whHeader.split(',') : [warehouseId],
     };
@@ -189,7 +190,7 @@ describePg('WMS-EQUIP01: Equipment & Asset Management Live PostgreSQL Integratio
       expect(res.statusCode).toBe(200);
       const json = res.json();
       expect(json.data.length).toBeGreaterThanOrEqual(1);
-      expect(json.data.some((item: any) => item.id === createdEquipmentId)).toBe(true);
+      expect(json.data.some((item: { id: string }) => item.id === createdEquipmentId)).toBe(true);
       expect(json.meta.pagination.totalItems).toBeGreaterThanOrEqual(1);
     });
 
@@ -523,7 +524,7 @@ describePg('WMS-EQUIP01: Equipment & Asset Management Live PostgreSQL Integratio
       expect(res.statusCode).toBe(200);
       const json = res.json();
       expect(json.data.length).toBeGreaterThanOrEqual(1);
-      expect(json.data.some((m: any) => m.id === logId)).toBe(true);
+      expect(json.data.some((m: { id: string }) => m.id === logId)).toBe(true);
     });
 
     it('completes maintenance log and restores equipment status to available', async () => {

@@ -1,3 +1,4 @@
+import type { Role } from '@ops/contracts';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -33,7 +34,7 @@ describePg('WMS-DAMAGE01: Damage & Disposition Management Live PostgreSQL Integr
     const whHeader = req.headers['x-warehouse-ids'] as string | undefined;
     req.principal = {
       userId: actorId,
-      roles: [actorRole as any],
+      roles: [actorRole as Role],
       hasGlobalWarehouseAccess: global,
       warehouseIds: whHeader ? whHeader.split(',') : [warehouseId],
     };

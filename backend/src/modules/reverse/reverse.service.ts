@@ -449,36 +449,42 @@ export class ReverseLogisticsService {
   }): Promise<{ processed: number; deduplicated: number }> {
     const pool = this.requirePool();
     const acct = await this.carrierRepo.findAccountById(pool, params.accountId);
-    if (!acct) {
-      throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Carrier account not found.' });
+    if (!acct || !acct.is_active) {
+      throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Active carrier account not found.' });
     }
 
-    if (acct.webhook_secret_ciphertext && acct.webhook_secret_iv && acct.webhook_secret_tag) {
-      if (!params.signatureHeader) {
-        throw new AppError({
-          statusCode: 401,
-          code: 'AUTHENTICATION_REQUIRED',
-          message: 'Missing webhook signature header.',
-        });
-      }
-      const secret = decryptSecret(
-        {
-          ciphertextB64: acct.webhook_secret_ciphertext,
-          ivB64: acct.webhook_secret_iv,
-          authTagB64: acct.webhook_secret_tag,
-        },
-        this.secretKey,
-      );
-      const expected = createHmac('sha256', secret).update(params.rawBody).digest('hex');
-      const a = Buffer.from(expected, 'hex');
-      const b = Buffer.from(params.signatureHeader.trim(), 'hex');
-      if (a.length === 0 || a.length !== b.length || !timingSafeEqual(a, b)) {
-        throw new AppError({
-          statusCode: 401,
-          code: 'AUTHENTICATION_REQUIRED',
-          message: 'Invalid webhook HMAC signature.',
-        });
-      }
+    if (!acct.webhook_secret_ciphertext || !acct.webhook_secret_iv || !acct.webhook_secret_tag) {
+      throw new AppError({
+        statusCode: 401,
+        code: 'AUTHENTICATION_REQUIRED',
+        message: 'Carrier account does not have a webhook secret configured.',
+      });
+    }
+
+    if (!params.signatureHeader) {
+      throw new AppError({
+        statusCode: 401,
+        code: 'AUTHENTICATION_REQUIRED',
+        message: 'Missing webhook signature header.',
+      });
+    }
+    const secret = decryptSecret(
+      {
+        ciphertextB64: acct.webhook_secret_ciphertext,
+        ivB64: acct.webhook_secret_iv,
+        authTagB64: acct.webhook_secret_tag,
+      },
+      this.secretKey,
+    );
+    const expected = createHmac('sha256', secret).update(params.rawBody).digest('hex');
+    const a = Buffer.from(expected, 'hex');
+    const b = Buffer.from(params.signatureHeader.trim(), 'hex');
+    if (a.length === 0 || a.length !== b.length || !timingSafeEqual(a, b)) {
+      throw new AppError({
+        statusCode: 401,
+        code: 'AUTHENTICATION_REQUIRED',
+        message: 'Invalid webhook HMAC signature.',
+      });
     }
 
     const awb = String(params.payload.awb ?? params.payload.awb_code ?? '').trim();
@@ -487,7 +493,7 @@ export class ReverseLogisticsService {
     }
 
     const rev = await this.repo.findByAwb(pool, awb);
-    if (!rev) {
+    if (!rev || rev.carrier_account_id !== acct.id || rev.warehouse_id !== acct.warehouse_id) {
       throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: `No reverse shipment found for AWB ${awb}.` });
     }
 

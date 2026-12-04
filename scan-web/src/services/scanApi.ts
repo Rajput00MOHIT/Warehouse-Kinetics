@@ -1,9 +1,13 @@
 import type {
+  AddPalletItemInput,
   AuthSessionData,
   BarcodeLookupQuery,
   BarcodeLookupResult,
+  CompatibilityCheckRequest,
+  CompatibilityCheckResult,
   ConfirmPickInput,
   ConfirmWaveBatchPickInput,
+  CreateInboundPalletInput,
   CreatePackPackageInput,
   CycleCountLine,
   CycleCountSession,
@@ -11,9 +15,11 @@ import type {
   ExecuteMovementTaskInput,
   ExecuteReplenishmentRequest,
   InboundOrderDetail,
+  InboundPallet,
   InternalMovementExecution,
   InternalMovementTask,
   Location,
+  LocationUtilization,
   LoginRequest,
   PackItemInput,
   PackPackage,
@@ -25,6 +31,7 @@ import type {
   PickTaskVersionInput,
   PickTaskZoneSegment,
   PickWave,
+  ProductIntelligenceBundle,
   PutawayPlacement,
   PutawayTask,
   PutawayTaskDetail,
@@ -111,6 +118,16 @@ export async function logoutSession(): Promise<void> {
   setCsrfToken(null);
 }
 
+export async function changePassword(input: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<{ changed: true }> {
+  return apiFetch<{ changed: true }>('/api/v1/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
 // WH-01 Warehouse & Location Lookup
 export async function listWarehouses(search?: string): Promise<{ items: Warehouse[] }> {
   const qs = new URLSearchParams({ page: '1', pageSize: '50' });
@@ -137,19 +154,19 @@ export async function lookupProductBarcode(
 
 export async function getProductIntelligence(
   productId: string,
-): Promise<import('@ops/contracts').ProductIntelligenceBundle> {
+): Promise<ProductIntelligenceBundle> {
   return apiFetch(`/api/v1/products/${productId}/intelligence`);
 }
 
 export async function listCapacityLocations(
   warehouseId: string,
-): Promise<import('@ops/contracts').LocationUtilization[]> {
+): Promise<LocationUtilization[]> {
   return apiFetch(`/api/v1/capacity/locations?warehouseId=${encodeURIComponent(warehouseId)}`);
 }
 
 export async function checkLocationCompatibility(
-  input: import('@ops/contracts').CompatibilityCheckRequest,
-): Promise<import('@ops/contracts').CompatibilityCheckResult> {
+  input: CompatibilityCheckRequest,
+): Promise<CompatibilityCheckResult> {
   return apiFetch('/api/v1/capacity/compatibility-check', {
     method: 'POST',
     body: JSON.stringify(input),
@@ -158,13 +175,13 @@ export async function checkLocationCompatibility(
 
 export async function listInboundPalletsScan(
   warehouseId: string,
-): Promise<import('@ops/contracts').InboundPallet[]> {
+): Promise<InboundPallet[]> {
   return apiFetch(`/api/v1/inbound-ops/pallets?warehouseId=${encodeURIComponent(warehouseId)}`);
 }
 
 export async function createInboundPalletScan(
-  input: import('@ops/contracts').CreateInboundPalletInput,
-): Promise<import('@ops/contracts').InboundPallet> {
+  input: CreateInboundPalletInput,
+): Promise<InboundPallet> {
   return apiFetch('/api/v1/inbound-ops/pallets', {
     method: 'POST',
     body: JSON.stringify(input),
@@ -173,8 +190,8 @@ export async function createInboundPalletScan(
 
 export async function addInboundPalletItemScan(
   palletId: string,
-  input: import('@ops/contracts').AddPalletItemInput,
-): Promise<import('@ops/contracts').InboundPallet> {
+  input: AddPalletItemInput,
+): Promise<InboundPallet> {
   return apiFetch(`/api/v1/inbound-ops/pallets/${palletId}/items`, {
     method: 'POST',
     body: JSON.stringify(input),
@@ -184,7 +201,7 @@ export async function addInboundPalletItemScan(
 export async function closeInboundPalletScan(
   palletId: string,
   expectedVersion?: number,
-): Promise<import('@ops/contracts').InboundPallet> {
+): Promise<InboundPallet> {
   return apiFetch(`/api/v1/inbound-ops/pallets/${palletId}/close`, {
     method: 'POST',
     body: JSON.stringify({ expectedVersion }),

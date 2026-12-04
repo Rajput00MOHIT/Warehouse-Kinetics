@@ -23,10 +23,11 @@ import type {
   UpdateSlottingRuleInput,
 } from '@ops/contracts';
 import { WH07_EXECUTE_ROLES, WH07_MANAGE_ROLES, WH07_READ_ROLES } from '@ops/contracts';
-import { withTransaction, type DbPool } from '../../db/connection.js';
+import { withTransaction, type DbPool, type TransactionContext } from '../../db/connection.js';
 import type { RequestPrincipal } from '../../middleware/auth.js';
 import { AppError } from '../../utils/errors.js';
 import type { AuditActorContext } from '../wh01/wh01.service.js';
+import { assertLocationsNotFrozenForCount } from '../wh06/wh06.service.js';
 import { CapacityService } from '../capacity/capacity.service.js';
 import { Wh06Repository } from '../wh06/wh06.repository.js';
 import {
@@ -820,6 +821,7 @@ export class Wh07Service {
     if (!ctx) {
       throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Warehouse, client allocation, or product not found.' });
     }
+    await assertLocationsNotFrozenForCount(tx, params.warehouseId, [params.fromLocationId, params.toLocationId]);
 
     const uomCode = params.uomCode ?? ctx.base_uom;
     const multiplier = await this.repo.getProductUomMultiplier(tx, params.productId, uomCode);
@@ -1043,6 +1045,7 @@ export class Wh07Service {
     input: AdHocTransferInput,
     principal: RequestPrincipal,
     actor: AuditActorContext,
+    externalTx?: TransactionContext,
   ): Promise<InternalMovementExecution> {
     assertHasRole(principal, WH07_EXECUTE_ROLES);
     assertWarehouseScope(principal, input.warehouseId);
@@ -1062,30 +1065,33 @@ export class Wh07Service {
       qty: input.qty,
     });
 
+    const params = {
+      executionMode: 'ad_hoc' as const,
+      taskId: null,
+      warehouseId: input.warehouseId,
+      clientId: input.clientId,
+      productId: input.productId,
+      fromLocationId: input.fromLocationId,
+      toLocationId: input.toLocationId,
+      stockState: input.stockState,
+      batchNumber: input.batchNumber ?? null,
+      serialNumber: input.serialNumber ?? null,
+      expiryDate: input.expiryDate ?? null,
+      uomCode: input.uomCode,
+      qty: input.qty,
+      confirmAdvisoryCapacity: input.confirmAdvisoryCapacity,
+      reasonCode: input.reasonCode,
+      reasonNotes: input.reasonNotes ?? null,
+      idempotencyKey: input.idempotencyKey,
+      requestFingerprint: fingerprint,
+      actor,
+    };
+
     try {
-      return await withTransaction(pool, (tx) =>
-        this.postMovementExecution(tx, {
-          executionMode: 'ad_hoc',
-          taskId: null,
-          warehouseId: input.warehouseId,
-          clientId: input.clientId,
-          productId: input.productId,
-          fromLocationId: input.fromLocationId,
-          toLocationId: input.toLocationId,
-          stockState: input.stockState,
-          batchNumber: input.batchNumber ?? null,
-          serialNumber: input.serialNumber ?? null,
-          expiryDate: input.expiryDate ?? null,
-          uomCode: input.uomCode,
-          qty: input.qty,
-          confirmAdvisoryCapacity: input.confirmAdvisoryCapacity,
-          reasonCode: input.reasonCode,
-          reasonNotes: input.reasonNotes ?? null,
-          idempotencyKey: input.idempotencyKey,
-          requestFingerprint: fingerprint,
-          actor,
-        }),
-      );
+      if (externalTx) {
+        return await this.postMovementExecution(externalTx, params);
+      }
+      return await withTransaction(pool, (tx) => this.postMovementExecution(tx, params));
     } catch (err: unknown) {
       if (input.idempotencyKey && (err as { code?: string }).code === '23505') {
         const existing = await this.repo.findExecutionByIdempotency(

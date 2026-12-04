@@ -78,7 +78,7 @@ describe('@ops/scan-web', () => {
     expect(screen.getByText('Receiving Scan')).toBeTruthy();
     expect(screen.getByText('Putaway Scan')).toBeTruthy();
     expect(screen.getByText('Movement Scan')).toBeTruthy();
-    expect(screen.queryByText('Cycle Count Scan')).toBeNull();
+    expect(screen.getByText('Cycle Count Scan')).toBeTruthy();
     expect(screen.queryByText('Picking Scan')).toBeNull();
     expect(screen.queryByText('Packing Scan')).toBeNull();
 
@@ -96,7 +96,7 @@ describe('@ops/scan-web', () => {
     expect(screen.getByText('Picking Scan')).toBeTruthy();
     expect(screen.getByText('Packing Scan')).toBeTruthy();
     expect(screen.getByText('Movement Scan')).toBeTruthy();
-    expect(screen.queryByText('Cycle Count Scan')).toBeNull();
+    expect(screen.getByText('Cycle Count Scan')).toBeTruthy();
   });
 
   it('blocks viewer and finance_manager from operator scan workspace', () => {

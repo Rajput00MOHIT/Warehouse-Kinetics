@@ -20,7 +20,7 @@ import {
 } from '@ops/contracts';
 import { AppError } from '../../utils/errors.js';
 import type { RequestPrincipal } from '../../middleware/auth.js';
-import { withTransaction, type DbPool } from '../../db/connection.js';
+import { type DbPool } from '../../db/connection.js';
 import type { AuditActorContext } from '../wh01/wh01.service.js';
 import { LabourRepository } from './labour.repository.js';
 
@@ -188,7 +188,7 @@ export class LabourService {
   async startShiftSchedule(
     principal: RequestPrincipal,
     scheduleId: string,
-    actor: AuditActorContext,
+    _actor: AuditActorContext,
   ): Promise<ShiftSchedule> {
     assertHasRole(principal, LABOUR_MANAGE_ROLES);
     const schedule = await this.getShiftSchedule(principal, scheduleId);
@@ -215,7 +215,7 @@ export class LabourService {
   async completeShiftSchedule(
     principal: RequestPrincipal,
     scheduleId: string,
-    actor: AuditActorContext,
+    _actor: AuditActorContext,
   ): Promise<ShiftSchedule> {
     assertHasRole(principal, LABOUR_MANAGE_ROLES);
     const schedule = await this.getShiftSchedule(principal, scheduleId);
@@ -242,7 +242,7 @@ export class LabourService {
   async cancelShiftSchedule(
     principal: RequestPrincipal,
     scheduleId: string,
-    actor: AuditActorContext,
+    _actor: AuditActorContext,
   ): Promise<ShiftSchedule> {
     assertHasRole(principal, LABOUR_MANAGE_ROLES);
     const schedule = await this.getShiftSchedule(principal, scheduleId);
@@ -303,7 +303,7 @@ export class LabourService {
     userId: string,
   ): Promise<void> {
     assertHasRole(principal, LABOUR_MANAGE_ROLES);
-    const schedule = await this.getShiftSchedule(principal, scheduleId);
+    await this.getShiftSchedule(principal, scheduleId);
 
     const assignment = await this.repo.findShiftAssignment(this.pool, scheduleId, userId);
     if (!assignment) {
@@ -329,7 +329,7 @@ export class LabourService {
     principal: RequestPrincipal,
     assignmentId: string,
     input: ClockActionInput,
-    actor: AuditActorContext,
+    _actor: AuditActorContext,
   ): Promise<ShiftAssignment> {
     assertHasRole(principal, LABOUR_EXECUTE_ROLES);
 
@@ -449,7 +449,7 @@ export class LabourService {
     principal: RequestPrincipal,
     assignmentId: string,
     input: UpdateAttendanceInput,
-    actor: AuditActorContext,
+    _actor: AuditActorContext,
   ): Promise<ShiftAssignment> {
     assertHasRole(principal, LABOUR_MANAGE_ROLES);
     const assignment = await this.repo.findShiftAssignmentById(this.pool, assignmentId);

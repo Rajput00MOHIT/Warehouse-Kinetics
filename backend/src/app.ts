@@ -1,5 +1,11 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    rawBody?: string;
+  }
+}
 import cors from '@fastify/cors';
 import { ZodError } from 'zod';
 import { loadConfig, type AppConfig } from './config/env.js';
@@ -46,6 +52,8 @@ import { registerCountGovernanceRoutes } from './modules/countGovernance/countGo
 import { registerOrderPromiseRoutes } from './modules/orderPromise/orderPromise.routes.js';
 import { registerAdvancedPickingRoutes } from './modules/wh09/advancedPicking.routes.js';
 import { registerSupplierReturnRoutes } from './modules/supplierReturns/supplierReturns.routes.js';
+import { registerSchedulerRoutes } from './modules/scheduler/scheduler.routes.js';
+import { SchedulerService } from './modules/scheduler/scheduler.service.js';
 import { AppError, formatErrorEnvelope } from './utils/errors.js';
 
 export interface BuildAppOptions {
@@ -86,6 +94,21 @@ export async function buildApp(
     credentials: true,
   });
 
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (req, body, done) => {
+    const raw = typeof body === 'string' ? body : String(body ?? '');
+    req.rawBody = raw;
+    if (raw.trim().length === 0) {
+      done(null, undefined);
+      return;
+    }
+    try {
+      done(null, JSON.parse(raw));
+    } catch (err) {
+      (err as Error & { statusCode?: number }).statusCode = 400;
+      done(err as Error, undefined);
+    }
+  });
+
   app.addHook('onRequest', createSessionMiddleware(config, pool, testPrincipalResolver));
 
   app.addHook('onSend', async (request, reply, payload) => {
@@ -116,6 +139,55 @@ export async function buildApp(
             message: issue.message,
             code: issue.code,
           })),
+        }),
+      );
+    }
+
+    const pgCode = (error as { code?: string }).code;
+    if (pgCode === '23505' || pgCode === '23503' || pgCode === '40001' || pgCode === '40P01') {
+      const msg =
+        pgCode === '23505'
+          ? 'Resource already exists or conflicts with an existing record.'
+          : pgCode === '23503'
+            ? 'Referenced record does not exist or is still in use.'
+            : 'Concurrent modification detected. Please retry.';
+      return reply.status(409).send(
+        formatErrorEnvelope({
+          code: 'CONFLICT',
+          message: msg,
+          requestId: request.id,
+        }),
+      );
+    }
+    if (pgCode === '23514' || pgCode === '22003' || pgCode === '22P02' || pgCode === '23502') {
+      return reply.status(422).send(
+        formatErrorEnvelope({
+          code: 'VALIDATION_ERROR',
+          message: 'Request violates a data constraint or numeric range.',
+          requestId: request.id,
+        }),
+      );
+    }
+
+    const fastifyStatus = (error as { statusCode?: number }).statusCode;
+    if (typeof fastifyStatus === 'number' && fastifyStatus >= 400 && fastifyStatus < 500) {
+      const code =
+        fastifyStatus === 401
+          ? 'AUTHENTICATION_REQUIRED'
+          : fastifyStatus === 403
+            ? 'PERMISSION_DENIED'
+            : fastifyStatus === 404
+              ? 'NOT_FOUND'
+              : fastifyStatus === 409
+                ? 'CONFLICT'
+                : fastifyStatus === 429
+                  ? 'RATE_LIMITED'
+                  : 'VALIDATION_ERROR';
+      return reply.status(fastifyStatus).send(
+        formatErrorEnvelope({
+          code,
+          message: (error instanceof Error && error.message) || 'Bad request.',
+          requestId: request.id,
         }),
       );
     }
@@ -181,6 +253,20 @@ export async function buildApp(
   registerOrderPromiseRoutes(app, pool);
   registerAdvancedPickingRoutes(app, pool);
   registerSupplierReturnRoutes(app, pool);
+
+  const scheduler = pool ? new SchedulerService(pool, config, app.log) : null;
+  registerSchedulerRoutes(app, scheduler);
+
+  if (scheduler) {
+    app.addHook('onReady', async () => {
+      if (config.NODE_ENV !== 'test') {
+        scheduler.start();
+      }
+    });
+    app.addHook('onClose', async () => {
+      scheduler.stop();
+    });
+  }
 
   return app;
 }

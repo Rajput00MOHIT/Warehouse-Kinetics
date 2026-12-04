@@ -3,6 +3,7 @@ export type OfflineSafetyClass = 'offline_safe' | 'conditional';
 
 export interface QueuedScanMutation {
   id: string;
+  userId?: string | null;
   url: string;
   method: 'POST' | 'PATCH' | 'PUT';
   body: string;
@@ -17,6 +18,17 @@ export interface QueuedScanMutation {
 }
 
 const STORAGE_KEY = 'ops_scan_offline_queue_v1';
+let currentOfflineUserId: string | null = null;
+let activeFlushPromise: Promise<{ flushed: number; remaining: number }> | null = null;
+
+export function setOfflineQueueUser(userId: string | null): void {
+  currentOfflineUserId = userId;
+  if (userId) {
+    // Drop any stale items queued by a different operator
+    const filtered = listOfflineMutations().filter((item) => !item.userId || item.userId === userId);
+    saveQueue(filtered);
+  }
+}
 
 const DISALLOWED_OFFLINE_PATTERNS = [
   '/approve',
@@ -67,6 +79,7 @@ export function enqueueOfflineMutation(
 
   const entry: QueuedScanMutation = {
     ...mutation,
+    ...(currentOfflineUserId ? { userId: currentOfflineUserId } : {}),
     id: `off-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     status: mutation.status ?? 'pending',
     attempts: mutation.attempts ?? 0,
@@ -93,44 +106,75 @@ export function clearOfflineMutations(): void {
 export async function flushOfflineMutations(
   sender: (item: QueuedScanMutation) => Promise<boolean | { ok: boolean; conflict?: boolean; error?: string }>,
 ): Promise<{ flushed: number; remaining: number }> {
-  const queue = listOfflineMutations();
-  if (queue.length === 0) return { flushed: 0, remaining: 0 };
-
-  const remaining: QueuedScanMutation[] = [];
-  let flushed = 0;
-
-  for (const item of queue) {
-    if (item.status === 'conflict') {
-      remaining.push(item);
-      continue;
-    }
-    try {
-      const result = await sender({ ...item, status: 'syncing' });
-      const ok = typeof result === 'boolean' ? result : result.ok;
-      if (ok) {
-        flushed += 1;
-      } else {
-        const conflict = typeof result === 'object' && Boolean(result.conflict);
-        const errorMsg = typeof result === 'object' ? result.error ?? null : 'Sync failed';
-        remaining.push({
-          ...item,
-          status: conflict ? 'conflict' : 'failed',
-          attempts: (item.attempts ?? 0) + 1,
-          lastError: errorMsg,
-        });
-      }
-    } catch (err) {
-      remaining.push({
-        ...item,
-        status: 'failed',
-        attempts: (item.attempts ?? 0) + 1,
-        lastError: err instanceof Error ? err.message : 'Network error during sync',
-      });
-    }
+  if (activeFlushPromise) {
+    return activeFlushPromise;
   }
 
-  saveQueue(remaining);
-  return { flushed, remaining: remaining.length };
+  activeFlushPromise = (async () => {
+    const queue = listOfflineMutations();
+    if (queue.length === 0) return { flushed: 0, remaining: 0 };
+
+    const outcomes = new Map<string, QueuedScanMutation | null>();
+    let flushed = 0;
+
+    for (const item of queue) {
+      if (currentOfflineUserId && item.userId && item.userId !== currentOfflineUserId) {
+        outcomes.set(item.id, null);
+        continue;
+      }
+      if (item.status === 'conflict') {
+        outcomes.set(item.id, item);
+        continue;
+      }
+      try {
+        const result = await sender({ ...item, status: 'syncing' });
+        const ok = typeof result === 'boolean' ? result : result.ok;
+        if (ok) {
+          flushed += 1;
+          outcomes.set(item.id, null);
+        } else {
+          const conflict = typeof result === 'object' && Boolean(result.conflict);
+          const errorMsg = typeof result === 'object' ? result.error ?? null : 'Sync failed';
+          outcomes.set(item.id, {
+            ...item,
+            status: conflict ? 'conflict' : 'failed',
+            attempts: (item.attempts ?? 0) + 1,
+            lastError: errorMsg,
+          });
+        }
+      } catch (err) {
+        outcomes.set(item.id, {
+          ...item,
+          status: 'failed',
+          attempts: (item.attempts ?? 0) + 1,
+          lastError: err instanceof Error ? err.message : 'Network error during sync',
+        });
+      }
+    }
+
+    // Merge outcomes with any items enqueued while flushing so concurrent scans are never lost
+    const latest = listOfflineMutations();
+    const merged: QueuedScanMutation[] = [];
+    for (const item of latest) {
+      if (!outcomes.has(item.id)) {
+        merged.push(item);
+      } else {
+        const updated = outcomes.get(item.id);
+        if (updated) {
+          merged.push(updated);
+        }
+      }
+    }
+
+    saveQueue(merged);
+    return { flushed, remaining: merged.length };
+  })();
+
+  try {
+    return await activeFlushPromise;
+  } finally {
+    activeFlushPromise = null;
+  }
 }
 
 export function resetFailedOfflineMutation(id: string): void {

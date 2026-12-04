@@ -21,7 +21,7 @@ import {
   useToast,
   type ColumnDef,
 } from '@ops/ui';
-import { Plus, RefreshCw, ShieldCheck, UserCheck, UserX, KeyRound, Mail } from 'lucide-react';
+import { Plus, RefreshCw, UserCheck, UserX, KeyRound, Mail } from 'lucide-react';
 import { useAuth } from '../../app/AuthContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { listWarehouses } from '../../services/wh01Client.js';

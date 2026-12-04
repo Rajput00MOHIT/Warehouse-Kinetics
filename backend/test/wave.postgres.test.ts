@@ -1,3 +1,4 @@
+import type { Role } from '@ops/contracts';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -35,7 +36,7 @@ describePg('WMS-WAVE01: Wave Management & Batch/Cluster Picking Live PostgreSQL 
     const whHeader = req.headers['x-warehouse-ids'] as string | undefined;
     req.principal = {
       userId: actorId,
-      roles: [actorRole as any],
+      roles: [actorRole as Role],
       hasGlobalWarehouseAccess: global,
       warehouseIds: whHeader ? whHeader.split(',') : [warehouseId],
     };
@@ -307,5 +308,154 @@ describePg('WMS-WAVE01: Wave Management & Batch/Cluster Picking Live PostgreSQL 
       },
     });
     expect(iso.statusCode).toBe(403);
+  });
+
+  it('P6-01, P6-02, P6-03, P6-08: excludes short-closed lines, rolls back failed batch pick atomically, and blocks cancelled wave actions', async () => {
+    const adminH = { 'x-actor-id': adminUserId, 'x-actor-role': 'warehouse_admin' };
+    const pickH = { 'x-actor-id': pickerUserId, 'x-actor-role': 'picking_operator' };
+
+    // Create 2 released orders (3 + 4 units)
+    const mkReleasedOrder = async (qty: number) => {
+      const created = (
+        await app.inject({
+          method: 'POST',
+          url: '/api/v1/orders',
+          headers: adminH,
+          payload: {
+            warehouseId,
+            clientId,
+            orderReference: `REF-P6-${qty}-${randomUUID().slice(0, 6)}`,
+            lines: [{ productId, orderedQty: qty }],
+          },
+        })
+      ).json().data;
+      const conf = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/v1/orders/${created.order.id}/confirm`,
+          headers: adminH,
+          payload: { version: created.order.version },
+        })
+      ).json().data;
+      const alloc = (
+        await app.inject({
+          method: 'POST',
+          url: `/api/v1/orders/${created.order.id}/allocate`,
+          headers: adminH,
+          payload: { version: conf.version },
+        })
+      ).json().data.order;
+      await app.inject({
+        method: 'POST',
+        url: `/api/v1/orders/${created.order.id}/release-to-picking`,
+        headers: adminH,
+        payload: { version: alloc.version },
+      });
+      return created.order.id as string;
+    };
+
+    const ordA = await mkReleasedOrder(3);
+    const ordB = await mkReleasedOrder(4);
+
+    // P6-03 & P6-08: Cancelled wave cannot be cancelled twice (409) or assigned (409)
+    const draftWave = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/waves',
+        headers: adminH,
+        payload: { warehouseId, waveType: 'cluster', orders: [{ orderId: ordA }] },
+      })
+    ).json().data;
+    const cancel1 = await app.inject({
+      method: 'POST',
+      url: `/api/v1/waves/${draftWave.id}/cancel`,
+      headers: adminH,
+      payload: { reason: 'P6-08 test' },
+    });
+    expect(cancel1.statusCode).toBe(200);
+
+    const cancel2 = await app.inject({
+      method: 'POST',
+      url: `/api/v1/waves/${draftWave.id}/cancel`,
+      headers: adminH,
+      payload: { reason: 'Duplicate cancel' },
+    });
+    expect(cancel2.statusCode).toBe(409);
+
+    const assignCancelled = await app.inject({
+      method: 'POST',
+      url: `/api/v1/waves/${draftWave.id}/assign`,
+      headers: adminH,
+      payload: { assignToUserId: pickerUserId },
+    });
+    expect(assignCancelled.statusCode).toBe(409);
+
+    // Now create wave with ordA (3) + ordB (4) and release it
+    const w2 = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/v1/waves',
+        headers: adminH,
+        payload: { warehouseId, waveType: 'cluster', orders: [{ orderId: ordA }, { orderId: ordB }] },
+      })
+    ).json().data;
+    const relW2 = await app.inject({
+      method: 'POST',
+      url: `/api/v1/waves/${w2.id}/release`,
+      headers: adminH,
+      payload: {},
+    });
+    expect(relW2.statusCode).toBe(200);
+
+    // P6-01: Short-close ordA's pick_task_lines -> wave remainingQty must drop from 7 to 4
+    const pwoRows = await pool.query<{ order_id: string; pick_task_id: string }>(
+      `SELECT order_id, pick_task_id FROM pick_wave_orders WHERE wave_id = $1 AND is_active = true`,
+      [w2.id],
+    );
+    const taskAId = pwoRows.rows.find((r) => r.order_id === ordA)!.pick_task_id;
+    const taskBId = pwoRows.rows.find((r) => r.order_id === ordB)!.pick_task_id;
+
+    await pool.query(`UPDATE pick_task_lines SET status = 'short_closed' WHERE task_id = $1`, [taskAId]);
+
+    const detailAfterShort = await app.inject({
+      method: 'GET',
+      url: `/api/v1/waves/${w2.id}`,
+      headers: adminH,
+    });
+    expect(detailAfterShort.json().data.consolidatedLines[0].remainingQty).toBe(4);
+
+    // P6-02: Re-open taskAId, assign taskBId to adminUserId so pickerUserId fails 403 on taskBId -> whole batch pick must roll back!
+    await pool.query(`UPDATE pick_task_lines SET status = 'pending' WHERE task_id = $1`, [taskAId]);
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/picking/tasks/${taskBId}/assign`,
+      headers: adminH,
+      payload: { assignToUserId: adminUserId, version: 1 },
+    });
+
+    const balBefore = await pool.query(
+      `SELECT on_hand_qty_base FROM inventory_balances WHERE location_id = $1 AND product_id = $2`,
+      [locationId, productId],
+    );
+    const onHandBefore = Number(balBefore.rows[0].on_hand_qty_base);
+
+    const failBatch = await app.inject({
+      method: 'POST',
+      url: `/api/v1/waves/${w2.id}/confirm-pick`,
+      headers: pickH,
+      payload: {
+        locationId,
+        productId,
+        pickedQtyBase: 7,
+        idempotencyKey: `p602-fail-${Date.now()}`,
+      },
+    });
+    expect(failBatch.statusCode).toBe(403);
+
+    const balAfter = await pool.query(
+      `SELECT on_hand_qty_base FROM inventory_balances WHERE location_id = $1 AND product_id = $2`,
+      [locationId, productId],
+    );
+    expect(Number(balAfter.rows[0].on_hand_qty_base)).toBe(onHandBefore);
   });
 });

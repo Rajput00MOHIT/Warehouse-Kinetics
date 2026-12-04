@@ -1,5 +1,5 @@
 import { createWriteStream } from 'node:fs';
-import { mkdir, readFile, stat, unlink } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -22,15 +22,31 @@ export class LocalDiskStorageAdapter implements StorageAdapter {
   }
 
   private resolveSafePath(objectKey: string): string {
-    const normalized = objectKey.replace(/\\/g, '/').replace(/^\/+/, '');
-    if (normalized.includes('..') || path.isAbsolute(normalized)) {
+    if (!objectKey || objectKey.includes('\0') || /%2e|%2f|%5c/i.test(objectKey)) {
       throw new Error('Invalid storage object key.');
     }
-    const target = path.resolve(this.rootDir, normalized);
-    if (!target.startsWith(this.rootDir + path.sep)) {
+    const normalized = objectKey.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!normalized || path.isAbsolute(normalized) || /^[a-zA-Z]:/.test(normalized)) {
+      throw new Error('Invalid storage object key.');
+    }
+    const segments = normalized.split('/');
+    if (segments.some((seg) => !seg || seg === '.' || seg === '..')) {
+      throw new Error('Path traversal blocked.');
+    }
+    const target = path.resolve(this.rootDir, ...segments);
+    const rel = path.relative(this.rootDir, target);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
       throw new Error('Path traversal blocked.');
     }
     return target;
+  }
+
+  private async assertRealPathWithinRoot(fullPath: string): Promise<void> {
+    const [realRoot, realTarget] = await Promise.all([realpath(this.rootDir), realpath(fullPath)]);
+    const rel = path.relative(realRoot, realTarget);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw new Error('Symlink path traversal blocked.');
+    }
   }
 
   public async putObject(objectKey: string, data: Buffer): Promise<void> {
@@ -42,6 +58,7 @@ export class LocalDiskStorageAdapter implements StorageAdapter {
   public async getObject(objectKey: string): Promise<Buffer> {
     const fullPath = this.resolveSafePath(objectKey);
     await stat(fullPath);
+    await this.assertRealPathWithinRoot(fullPath);
     return readFile(fullPath);
   }
 

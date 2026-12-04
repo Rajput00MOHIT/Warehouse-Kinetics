@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import type {
   AssignShiftWorkerInput,
   CreateShiftScheduleInput,
@@ -11,7 +10,6 @@ import type {
   ShiftAttendanceStatus,
   ShiftSchedule,
   ShiftScheduleStatus,
-  UpdateAttendanceInput,
   UpsertWorkforceProfileInput,
   WorkforceProfile,
   WorkforceStatus,
@@ -574,7 +572,7 @@ export class LabourRepository {
       VALUES ($1, $2, $3, $4, $5, $6, 'scheduled', $7)
       RETURNING *
     `;
-    const res = await db.query<ShiftAssignmentDbRow>(sql, [
+    await db.query<ShiftAssignmentDbRow>(sql, [
       id,
       scheduleId,
       warehouseId,
@@ -709,8 +707,6 @@ export class LabourRepository {
 
   async getLabourSummary(db: SqlQueryable, warehouseId?: string): Promise<LabourSummary> {
     const whFilterSched = warehouseId ? 'AND s.warehouse_id = $1' : '';
-    const whFilterAssign = warehouseId ? 'AND sa.warehouse_id = $1' : '';
-    const whFilterAct = warehouseId ? 'AND la.warehouse_id = $1' : '';
     const params = warehouseId ? [warehouseId] : [];
 
     const sql = `

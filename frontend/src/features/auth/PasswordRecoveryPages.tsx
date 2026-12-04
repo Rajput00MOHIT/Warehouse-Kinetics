@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Warehouse } from 'lucide-react';
 import { Alert, Button, Card, CardBody, CardHeader, FormField, Input } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
 import {

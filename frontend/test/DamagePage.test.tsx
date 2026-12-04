@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ToastProvider } from '@ops/ui';
 import { DamageWorkspacePage } from '../src/features/damage/DamageWorkspacePage.js';
@@ -154,11 +154,11 @@ function setupFetchMock() {
     const method = init?.method ?? 'GET';
 
     if (url.includes('/api/v1/damage/summary')) {
-      return jsonResponse(mockSummary) as any;
+      return jsonResponse(mockSummary) as unknown as Response;
     }
 
     if (url.includes('/api/v1/damage/incidents/') && method === 'GET') {
-      return jsonResponse(mockIncidents[0]) as any;
+      return jsonResponse(mockIncidents[0]) as unknown as Response;
     }
 
     if (url.includes('/api/v1/damage/incidents') && method === 'GET') {
@@ -172,16 +172,16 @@ function setupFetchMock() {
           hasNextPage: false,
           hasPreviousPage: false,
         },
-      }) as any;
+      }) as unknown as Response;
     }
 
     if (url.includes('/api/v1/warehouses')) {
       return jsonResponse([
         { id: WH_ID, code: 'WH-MAIN', name: 'Main Distribution Hub', status: 'active' },
-      ]) as any;
+      ]) as unknown as Response;
     }
 
-    return jsonResponse({}) as any;
+    return jsonResponse({}) as unknown as Response;
   });
 }
 

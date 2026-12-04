@@ -41,23 +41,6 @@ const CATEGORY_BONUS: Partial<Record<WorkCategory, number>> = {
   putaway: 5,
 };
 
-function normalizePriority(raw: string | null | undefined): WorkPriority {
-  if (raw === 'emergency' || raw === 'urgent' || raw === 'high' || raw === 'normal' || raw === 'low') {
-    return raw;
-  }
-  return 'normal';
-}
-
-function mapSourceStatus(sourceStatus: string, assignedTo: string | null): WorkItemStatus {
-  if (sourceStatus === 'completed') return 'completed';
-  if (sourceStatus === 'cancelled' || sourceStatus === 'rejected') return 'cancelled';
-  if (sourceStatus === 'failed') return 'failed';
-  if (sourceStatus === 'in_progress' || sourceStatus === 'under_inspection') return 'in_progress';
-  if (sourceStatus === 'exception_hold') return 'blocked';
-  if (sourceStatus === 'assigned' || assignedTo) return 'assigned';
-  return 'queued';
-}
-
 export function computePriorityScore(params: {
   priority: WorkPriority;
   workCategory: WorkCategory;

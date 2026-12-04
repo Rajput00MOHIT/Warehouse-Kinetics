@@ -588,10 +588,13 @@ export function ReverseShipmentPanel({
               {labelData.reprintCount ?? 0}
             </div>
             {labelData.format === 'svg' ? (
-              <div
-                className="overflow-auto rounded border border-slate-200 bg-white p-2"
-                dangerouslySetInnerHTML={{ __html: labelData.payload }}
-              />
+              <div className="overflow-auto rounded border border-slate-200 bg-white p-2">
+                <img
+                  src={`data:image/svg+xml;utf8,${encodeURIComponent(labelData.payload)}`}
+                  alt={`Return shipping label ${labelData.awb ?? ''}`}
+                  style={{ maxWidth: '100%', height: 'auto', display: 'block' }}
+                />
+              </div>
             ) : (
               <a
                 href={labelData.payload}

@@ -29,3 +29,7 @@ coverage/
 
 # Local embedded PostgreSQL data directory
 backend/.pgdata/
+
+# Local test/runtime file uploads
+.storage-data/
+backend/.storage-data/

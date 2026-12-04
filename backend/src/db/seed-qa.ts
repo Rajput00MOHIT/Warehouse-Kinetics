@@ -33,7 +33,11 @@ const QA_IDS = {
 };
 
 export async function seedQaDatabase(pool: DbPool): Promise<void> {
-  const adminPasswordHash = await hashPassword('Admin@12345');
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Refusing to run QA seed in NODE_ENV=production.');
+  }
+  const qaPassword = process.env.DEV_SEED_PASSWORD ?? 'OpsDev@2026!';
+  const adminPasswordHash = await hashPassword(qaPassword);
 
   await withTransaction(pool, async (tx) => {
     const adminRes = await tx.query<{ id: string }>(

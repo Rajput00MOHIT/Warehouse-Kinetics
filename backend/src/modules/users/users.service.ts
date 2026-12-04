@@ -101,6 +101,19 @@ export class UsersService {
     }
   }
 
+  private assertEmployeeManageable(principal: RequestPrincipal, employee: EmployeeRecord): void {
+    this.assertEmployeeReadable(principal, employee);
+    if (this.isAdmin(principal)) {
+      return;
+    }
+    this.assertRoleAssignmentAllowed(
+      principal,
+      employee.roles as InternalRole[],
+      employee.hasGlobalWarehouseAccess,
+      employee.warehouseIds,
+    );
+  }
+
   public async listEmployees(
     principal: RequestPrincipal,
     query: ListEmployeesQuery,
@@ -388,7 +401,7 @@ export class UsersService {
       if (!before) {
         throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Employee not found.' });
       }
-      this.assertEmployeeReadable(principal, before);
+      this.assertEmployeeManageable(principal, before);
 
       await tx.query(
         `UPDATE users SET is_active = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
@@ -397,6 +410,10 @@ export class UsersService {
       if (!isActive) {
         await tx.query(
           `UPDATE sessions SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND revoked_at IS NULL`,
+          [userId],
+        );
+        await tx.query(
+          `UPDATE auth_tokens SET used_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND used_at IS NULL`,
           [userId],
         );
       }
@@ -423,7 +440,14 @@ export class UsersService {
       if (!employee) {
         throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Employee not found.' });
       }
-      this.assertEmployeeReadable(principal, employee);
+      this.assertEmployeeManageable(principal, employee);
+      if (!employee.isActive) {
+        throw new AppError({
+          statusCode: 400,
+          code: 'VALIDATION_ERROR',
+          message: 'Cannot send an invitation to a deactivated employee.',
+        });
+      }
 
       const { rawToken, expiresAt } = await this.authService.issueInviteToken(tx, userId, principal.userId);
       await tx.query(
@@ -451,7 +475,7 @@ export class UsersService {
       if (!employee) {
         throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Employee not found.' });
       }
-      this.assertEmployeeReadable(principal, employee);
+      this.assertEmployeeManageable(principal, employee);
 
       const rawTempPassword = `Tmp-${randomBytes(6).toString('base64url')}!9`;
       const passwordHash = await hashPassword(rawTempPassword);

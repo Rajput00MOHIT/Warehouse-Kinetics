@@ -613,4 +613,139 @@ describePg('WH-06 Live PostgreSQL Migration 0010, Atomic Posting & Recovery', ()
     });
     expect(reconDup.statusCode).toBe(409);
   });
+
+  it('P3-01 & freezes: posts counted quantity against live balance and blocks adjustments while warehouse is frozen', async () => {
+    const hAdmin = { 'x-actor-id': adminUserId, 'x-actor-role': 'warehouse_admin' };
+    const hOp = { 'x-actor-id': opUserId, 'x-actor-role': 'inventory_controller' };
+
+    // Read current available balance at binLocId (8 after earlier cycle count)
+    const beforeBalRes = await pool.query<{ on_hand_qty_base: string }>(
+      `SELECT on_hand_qty_base FROM inventory_balances WHERE warehouse_id = $1 AND product_id = $2 AND location_id = $3 AND stock_state = 'available' AND batch_number IS NULL`,
+      [warehouseId, productId, binAId],
+    );
+    const initialQty = Number(beforeBalRes.rows[0]!.on_hand_qty_base);
+
+    // 1. Start cycle count session (snapshot = initialQty)
+    const ccCreate = await app.inject({
+      method: 'POST',
+      url: '/api/v1/inventory/cycle-counts',
+      headers: hAdmin,
+      payload: {
+        warehouseId,
+        clientId,
+        scopeType: 'product',
+        locationIds: [binAId],
+        productIds: [productId],
+        isBlind: false,
+        assignedTo: opUserId,
+      },
+    });
+    expect(ccCreate.statusCode).toBe(201);
+    const cc = ccCreate.json().data;
+    const ccLine = cc.lines.find((l: { stockState: string }) => l.stockState === 'available');
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/inventory/cycle-counts/${cc.id}/start`,
+      headers: hOp,
+      payload: { version: cc.version },
+    });
+
+    // 2. While count is open, adjust stock +5 (live balance becomes initialQty + 5)
+    const adjReq = await app.inject({
+      method: 'POST',
+      url: '/api/v1/inventory/adjustments',
+      headers: hOp,
+      payload: {
+        warehouseId,
+        clientId,
+        productId,
+        locationId: binAId,
+        stockState: 'available',
+        direction: 'increase',
+        qtyBase: 5,
+        reasonCode: 'FOUND_STOCK',
+        reasonNotes: 'P3-01 concurrent stock increase',
+      },
+    });
+    expect(adjReq.statusCode).toBe(201);
+    const adjApp = await app.inject({
+      method: 'POST',
+      url: `/api/v1/inventory/adjustments/${adjReq.json().data.id}/approve`,
+      headers: hAdmin,
+      payload: { version: adjReq.json().data.version },
+    });
+    expect(adjApp.statusCode).toBe(200);
+
+    // 3. Counter counts initialQty + 5 (matching live balance) -> approve -> book must stay initialQty + 5 (NOT +10!)
+    const countRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/inventory/cycle-counts/${cc.id}/lines/${ccLine.id}/count`,
+      headers: hOp,
+      payload: { countedQtyBase: initialQty + 5 },
+    });
+    expect(countRes.statusCode).toBe(200);
+
+    const approveCc = await app.inject({
+      method: 'POST',
+      url: `/api/v1/inventory/cycle-counts/${cc.id}/lines/${ccLine.id}/approve`,
+      headers: hAdmin,
+    });
+    expect(approveCc.statusCode).toBe(200);
+
+    const afterBalRes = await pool.query<{ on_hand_qty_base: string }>(
+      `SELECT on_hand_qty_base FROM inventory_balances WHERE warehouse_id = $1 AND product_id = $2 AND location_id = $3 AND stock_state = 'available' AND batch_number IS NULL`,
+      [warehouseId, productId, binAId],
+    );
+    expect(Number(afterBalRes.rows[0]!.on_hand_qty_base)).toBe(initialQty + 5);
+
+    // 4. Active count freeze blocks adjustment approval (409), releasing it allows approval (200)
+    const freezeRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/count-governance/freezes',
+      headers: hAdmin,
+      payload: { warehouseId, freezeScope: 'warehouse', reason: 'P3-01 freeze check' },
+    });
+    expect(freezeRes.statusCode).toBe(201);
+    const freezeId = freezeRes.json().data.id as string;
+
+    const adjReq2 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/inventory/adjustments',
+      headers: hOp,
+      payload: {
+        warehouseId,
+        clientId,
+        productId,
+        locationId: binAId,
+        stockState: 'available',
+        direction: 'increase',
+        qtyBase: 1,
+        reasonCode: 'FOUND_STOCK',
+        reasonNotes: 'P3-01 freeze check adjustment',
+      },
+    });
+    expect(adjReq2.statusCode).toBe(201);
+
+    const blockedApp = await app.inject({
+      method: 'POST',
+      url: `/api/v1/inventory/adjustments/${adjReq2.json().data.id}/approve`,
+      headers: hAdmin,
+      payload: { version: adjReq2.json().data.version },
+    });
+    expect(blockedApp.statusCode).toBe(409);
+
+    await app.inject({
+      method: 'POST',
+      url: `/api/v1/count-governance/freezes/${freezeId}/release`,
+      headers: hAdmin,
+    });
+
+    const unblockedApp = await app.inject({
+      method: 'POST',
+      url: `/api/v1/inventory/adjustments/${adjReq2.json().data.id}/approve`,
+      headers: hAdmin,
+      payload: { version: adjReq2.json().data.version },
+    });
+    expect(unblockedApp.statusCode).toBe(200);
+  });
 });

@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { UuidSchema } from '../common/identifiers.js';
 
 // Enums
 export const LabelEntityTypeSchema = z.enum([
@@ -352,7 +351,7 @@ export function generateZplLabel(params: {
   barcode: string;
   qr?: string | null | undefined;
   size: LabelSize;
-  metadata?: Record<string, any> | undefined;
+  metadata?: Record<string, unknown> | undefined;
 }): string {
   const is4x6 = params.size === '4x6';
   const is2x1 = params.size === '2x1';
@@ -427,7 +426,7 @@ export function renderLabelHtml(label: {
   size: LabelSize;
   barcodeSvg: string;
   qrSvg?: string | null | undefined;
-  metadata?: Record<string, any> | undefined;
+  metadata?: Record<string, unknown> | undefined;
 }): string {
   const is4x6 = label.size === '4x6';
   const is2x1 = label.size === '2x1';

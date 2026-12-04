@@ -1,16 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
-  AlertTriangle,
   Barcode,
   Boxes,
-  CheckCircle2,
   Copy,
-  ExternalLink,
-  FileText,
   Layers,
   Plus,
   Printer,
-  QrCode,
   RefreshCw,
   RotateCcw,
   Search,
@@ -19,8 +14,6 @@ import {
 import {
   LABEL_EXECUTE_ROLES,
   LABEL_MANAGE_ROLES,
-  type CreateLabelTemplateInput,
-  type GenerateLabelInput,
   type GeneratedLabel,
   type LabelEntityType,
   type LabelFormat,
@@ -41,7 +34,6 @@ import {
   EmptyState,
   FormField,
   Input,
-  LoadingState,
   Pagination,
   Select,
   StatusBadge,
@@ -131,7 +123,7 @@ export function LabelsWorkspacePage() {
   }, [warehouseId, selectedWarehouseId]);
 
   const [activeTab, setActiveTab] = useState<'generator' | 'history' | 'templates'>('generator');
-  const [loading, setLoading] = useState<boolean>(true);
+  const [, setLoading] = useState<boolean>(true);
   const [actionLoading, setActionLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -190,13 +182,13 @@ export function LabelsWorkspacePage() {
 
       setSummary(sumRes);
       setTemplates(templRes);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to load label workspace data:', err);
-      setError(err?.message || 'Failed to load label data');
+      setError((err instanceof Error ? err.message : undefined) || 'Failed to load label data');
       pushToast({
         tone: 'danger',
         title: 'Loading Error',
-        description: err?.message || 'Failed to load labels and printing data',
+        description: (err instanceof Error ? err.message : undefined) || 'Failed to load labels and printing data',
       });
     } finally {
       setLoading(false);
@@ -214,12 +206,12 @@ export function LabelsWorkspacePage() {
       });
       setHistoryItems(res.items);
       setHistoryPagination(res.pagination);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to load print history:', err);
       pushToast({
         tone: 'danger',
         title: 'Error',
-        description: err?.message || 'Failed to load print history',
+        description: (err instanceof Error ? err.message : undefined) || 'Failed to load print history',
       });
     }
   }, [warehouseId, historyFilterType, historyFilterReprint, pushToast]);
@@ -258,9 +250,9 @@ export function LabelsWorkspacePage() {
       });
       setGeneratedLabel(res);
       pushToast({ tone: 'success', title: 'Label Generated', description: `Preview ready for ${res.title}` });
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to preview label:', err);
-      pushToast({ tone: 'danger', title: 'Preview Failed', description: err?.message || 'Entity not found or invalid format' });
+      pushToast({ tone: 'danger', title: 'Preview Failed', description: (err instanceof Error ? err.message : undefined) || 'Entity not found or invalid format' });
     } finally {
       setActionLoading(false);
     }
@@ -310,9 +302,9 @@ export function LabelsWorkspacePage() {
       if (activeTab === 'history') {
         loadHistoryData(1);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to print label:', err);
-      pushToast({ tone: 'danger', title: 'Print Failed', description: err?.message || 'Printing failed' });
+      pushToast({ tone: 'danger', title: 'Print Failed', description: (err instanceof Error ? err.message : undefined) || 'Printing failed' });
     } finally {
       setActionLoading(false);
     }
@@ -347,9 +339,9 @@ export function LabelsWorkspacePage() {
       setReprintTarget(null);
       loadWorkspaceData();
       loadHistoryData(historyPagination.page);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Reprint failed:', err);
-      pushToast({ tone: 'danger', title: 'Reprint Failed', description: err?.message || 'Failed to reprint label' });
+      pushToast({ tone: 'danger', title: 'Reprint Failed', description: (err instanceof Error ? err.message : undefined) || 'Failed to reprint label' });
     } finally {
       setActionLoading(false);
     }
@@ -390,9 +382,9 @@ export function LabelsWorkspacePage() {
       setNewTemplateCode('');
       setNewTemplateName('');
       loadWorkspaceData();
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to create template:', err);
-      pushToast({ tone: 'danger', title: 'Creation Failed', description: err?.message || 'Failed to create template' });
+      pushToast({ tone: 'danger', title: 'Creation Failed', description: (err instanceof Error ? err.message : undefined) || 'Failed to create template' });
     } finally {
       setActionLoading(false);
     }
@@ -734,7 +726,7 @@ export function LabelsWorkspacePage() {
           <CardBody>
             <Tabs
               activeId={activeTab}
-              onChange={(tabId) => setActiveTab(tabId as any)}
+              onChange={(tabId) => setActiveTab(tabId as 'generator' | 'history' | 'templates')}
               items={[
                 { id: 'generator', label: 'Label Generator & Preview' },
                 { id: 'history', label: `Print & Reprint History (${summary?.totalPrinted ?? 0})` },
@@ -980,10 +972,13 @@ export function LabelsWorkspacePage() {
                       {/* Barcode & QR Display */}
                       <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', margin: '1rem 0' }}>
                         {generatedLabel.barcodeSvg && (
-                          <div
-                            style={{ flex: 1, textAlign: 'center' }}
-                            dangerouslySetInnerHTML={{ __html: generatedLabel.barcodeSvg }}
-                          />
+                          <div style={{ flex: 1, textAlign: 'center' }}>
+                            <img
+                              src={`data:image/svg+xml;utf8,${encodeURIComponent(generatedLabel.barcodeSvg)}`}
+                              alt="Barcode"
+                              style={{ maxWidth: '100%', height: 'auto', display: 'inline-block' }}
+                            />
+                          </div>
                         )}
                         {generatedLabel.qrSvg && (
                           <div
@@ -995,8 +990,13 @@ export function LabelsWorkspacePage() {
                               alignItems: 'center',
                               justifyContent: 'center',
                             }}
-                            dangerouslySetInnerHTML={{ __html: generatedLabel.qrSvg }}
-                          />
+                          >
+                            <img
+                              src={`data:image/svg+xml;utf8,${encodeURIComponent(generatedLabel.qrSvg)}`}
+                              alt="QR code"
+                              style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                            />
+                          </div>
                         )}
                       </div>
 

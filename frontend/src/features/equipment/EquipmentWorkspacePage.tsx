@@ -1075,7 +1075,7 @@ export function EquipmentWorkspacePage() {
               ) : (
                 <>
                   <DataTable
-                    columns={fleetColumns as ColumnDef<any>[]}
+                    columns={fleetColumns}
                     rows={equipmentList}
                     getRowKey={(row) => row.id}
                   />
@@ -1151,7 +1151,7 @@ export function EquipmentWorkspacePage() {
                 />
               ) : (
                 <DataTable
-                  columns={inspectionColumns as ColumnDef<any>[]}
+                  columns={inspectionColumns}
                   rows={inspections}
                   getRowKey={(row) => row.id}
                 />
@@ -1195,7 +1195,7 @@ export function EquipmentWorkspacePage() {
                 />
               ) : (
                 <DataTable
-                  columns={maintenanceColumns as ColumnDef<any>[]}
+                  columns={maintenanceColumns}
                   rows={maintenanceLogs}
                   getRowKey={(row) => row.id}
                 />

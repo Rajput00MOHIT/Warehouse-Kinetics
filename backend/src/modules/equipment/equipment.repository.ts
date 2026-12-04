@@ -85,7 +85,7 @@ export interface EquipmentInspectionDbRow {
   inspector_name?: string;
   inspection_type: EquipmentInspectionType;
   result: EquipmentInspectionResult;
-  checklist: Record<string, any>;
+  checklist: Record<string, unknown>;
   odometer_hours: string | number | null;
   defects_reported: string | null;
   supervisor_reviewed_by: string | null;

@@ -1083,7 +1083,7 @@ export class PortalService {
     principal: RequestPrincipal,
     query: { clientId?: string | undefined; warehouseId?: string | undefined; page: number; pageSize: number },
   ) {
-    const pool = this.requirePool();
+    this.requirePool();
     if (!this.wh15Service) {
       throw new AppError({ statusCode: 503, code: 'SERVICE_UNAVAILABLE', message: 'Database is not configured.' });
     }

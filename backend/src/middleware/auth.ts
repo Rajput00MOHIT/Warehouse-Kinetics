@@ -124,6 +124,27 @@ export function createSessionMiddleware(
   };
 }
 
+const PASSWORD_CHANGE_EXEMPT_PATHS = new Set([
+  '/api/v1/auth/me',
+  '/api/v1/auth/logout',
+  '/api/v1/auth/change-password',
+]);
+
+function assertPasswordChangeNotRequired(request: FastifyRequest): void {
+  if (!request.principal?.mustChangePassword) {
+    return;
+  }
+  const pathOnly = request.url.split('?')[0] ?? request.url;
+  if (PASSWORD_CHANGE_EXEMPT_PATHS.has(pathOnly)) {
+    return;
+  }
+  throw new AppError({
+    statusCode: 403,
+    code: 'PERMISSION_DENIED',
+    message: 'Password change required before accessing this resource.',
+  });
+}
+
 export async function requireAuthentication(
   request: FastifyRequest,
   _reply: FastifyReply,
@@ -135,6 +156,7 @@ export async function requireAuthentication(
       message: 'Authentication is required for this resource.',
     });
   }
+  assertPasswordChangeNotRequired(request);
 }
 
 export function requireRole(allowedRoles: readonly Role[]) {
@@ -146,6 +168,7 @@ export function requireRole(allowedRoles: readonly Role[]) {
         message: 'Authentication is required.',
       });
     }
+    assertPasswordChangeNotRequired(request);
     const hasRole = request.principal.roles.some((role) => allowedRoles.includes(role));
     if (!hasRole) {
       throw new AppError({

@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { Pool, type QueryResultRow } from 'pg';
+import { Pool, types, type QueryResultRow } from 'pg';
 import type { DependencyStatus } from '@ops/contracts';
 import type { AppConfig } from '../config/env.js';
+
+// P9-07: Return PostgreSQL DATE (OID 1082) as YYYY-MM-DD string without local-midnight Date shifting.
+types.setTypeParser(types.builtins.DATE, (val: string) => val);
 
 export interface QueryResult<TRow extends QueryResultRow = QueryResultRow> {
   rows: TRow[];

@@ -19,7 +19,10 @@ import { OidcVerificationService } from './oidc.service.js';
 
 const AUTH_RATE_WINDOW_MS = 60_000;
 const AUTH_RATE_MAX_ATTEMPTS = 20;
+const LOGIN_LOCKOUT_WINDOW_MS = 15 * 60_000;
+const LOGIN_MAX_FAILED_ATTEMPTS = 5;
 const authRateBucket = new Map<string, number[]>();
+const failedLoginBucket = new Map<string, number[]>();
 
 function enforceAuthRateLimit(key: string): void {
   const now = Date.now();
@@ -35,6 +38,47 @@ function enforceAuthRateLimit(key: string): void {
   authRateBucket.set(key, recent);
 }
 
+function assertLoginNotLockedOut(ip: string, email: string): void {
+  const now = Date.now();
+  const ipRecent = (authRateBucket.get(`login:ip:${ip}`) ?? []).filter((ts) => now - ts < AUTH_RATE_WINDOW_MS);
+  if (ipRecent.length >= 60) {
+    throw new AppError({
+      statusCode: 429,
+      code: 'RATE_LIMITED',
+      message: 'Too many login requests from this IP. Please wait a minute and try again.',
+    });
+  }
+  ipRecent.push(now);
+  authRateBucket.set(`login:ip:${ip}`, ipRecent);
+
+  const emailKey = email.trim().toLowerCase();
+  const recentFailures = (failedLoginBucket.get(emailKey) ?? []).filter(
+    (ts) => now - ts < LOGIN_LOCKOUT_WINDOW_MS,
+  );
+  if (recentFailures.length >= LOGIN_MAX_FAILED_ATTEMPTS) {
+    throw new AppError({
+      statusCode: 429,
+      code: 'RATE_LIMITED',
+      message: 'Too many failed login attempts. Account is temporarily locked.',
+    });
+  }
+  failedLoginBucket.set(emailKey, recentFailures);
+}
+
+function recordFailedLogin(email: string): void {
+  const now = Date.now();
+  const emailKey = email.trim().toLowerCase();
+  const recentFailures = (failedLoginBucket.get(emailKey) ?? []).filter(
+    (ts) => now - ts < LOGIN_LOCKOUT_WINDOW_MS,
+  );
+  recentFailures.push(now);
+  failedLoginBucket.set(emailKey, recentFailures);
+}
+
+function clearFailedLogins(email: string): void {
+  failedLoginBucket.delete(email.trim().toLowerCase());
+}
+
 export function registerAuthRoutes(
   app: FastifyInstance,
   config: AppConfig,
@@ -44,7 +88,18 @@ export function registerAuthRoutes(
 
   app.post('/api/v1/auth/login', async (request, reply) => {
     const body = LoginRequestSchema.parse(request.body);
-    const { session, rawToken } = await authService.login(body.email, body.password);
+    assertLoginNotLockedOut(request.ip, body.email);
+    let loginResult: Awaited<ReturnType<AuthService['login']>>;
+    try {
+      loginResult = await authService.login(body.email, body.password);
+    } catch (err) {
+      if (err instanceof AppError && err.statusCode === 401) {
+        recordFailedLogin(body.email);
+      }
+      throw err;
+    }
+    clearFailedLogins(body.email);
+    const { session, rawToken } = loginResult;
 
     reply.setCookie(SESSION_COOKIE_NAME, rawToken, {
       httpOnly: true,

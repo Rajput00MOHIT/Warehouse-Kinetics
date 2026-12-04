@@ -41,6 +41,7 @@ export interface BillableEventRow {
   activity_type: string;
   charge_category: string;
   billing_unit: string;
+  environment_filter?: string | null;
   quantity: string | number;
   event_timestamp: Date | string;
   contract_id: string | null;

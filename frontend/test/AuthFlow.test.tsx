@@ -117,7 +117,7 @@ describe('AuthFlow', () => {
     fireEvent.change(screen.getByLabelText(/Email address/i), {
       target: { value: 'admin@ops.local' },
     });
-    fireEvent.change(screen.getByLabelText(/Password/i), {
+    fireEvent.change(screen.getByLabelText(/^Password/i), {
       target: { value: 'Admin123!' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
@@ -128,9 +128,9 @@ describe('AuthFlow', () => {
       expect(screen.getByText('Scope: Global')).toBeTruthy();
     });
 
-    // Session & CSRF tokens must never be persisted to browser storage
+    // Session & CSRF tokens must never be persisted to browser storage (AppShell only stores recent routes)
     expect(localStorage.length).toBe(0);
-    expect(sessionStorage.length).toBe(0);
+    expect(JSON.stringify(Object.entries(sessionStorage))).not.toMatch(/csrf-token-123|token|secret/i);
 
     // Mutating request after login must attach x-csrf-token
     fetchMock.mockClear();
@@ -226,7 +226,7 @@ describe('AuthFlow', () => {
     });
 
     // Viewer has read access to both modules, but no WH-02 write access
-    expect(screen.getByText('Warehouse & Location Management')).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Warehouses/i })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Create Client' })).toBeNull();
   });
 

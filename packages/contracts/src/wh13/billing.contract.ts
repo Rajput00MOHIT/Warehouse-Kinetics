@@ -261,7 +261,7 @@ export const CreateBillingRunSchema = z
     taxRatePercent: z.number().min(0).max(100).nullable().optional(),
     idempotencyKey: z.string().trim().min(1).max(128),
   })
-  .refine((v) => v.periodEndUtc > v.periodStartUtc, {
+  .refine((v) => Date.parse(v.periodEndUtc) > Date.parse(v.periodStartUtc), {
     message: 'periodEndUtc must be after periodStartUtc',
   });
 export type CreateBillingRunInput = z.infer<typeof CreateBillingRunSchema>;

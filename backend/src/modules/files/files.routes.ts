@@ -5,8 +5,10 @@ import type { DbPool } from '../../db/connection.js';
 import { requireAuthentication } from '../../middleware/auth.js';
 import { AppError } from '../../utils/errors.js';
 import {
+  ALLOWED_MIME_TYPES,
   FilesService,
   MAX_FILE_SIZE_BYTES,
+  sanitizeFilename,
   type FileEntityType,
 } from './files.service.js';
 
@@ -85,10 +87,17 @@ export function registerFileRoutes(app: FastifyInstance, pool: DbPool | null): v
       const parsedId = UuidSchema.parse(fileId);
       const { record, buffer } = await service.getFileContent(request.principal!, parsedId);
 
+      const safeMime = ALLOWED_MIME_TYPES.has(record.mimeType)
+        ? record.mimeType
+        : 'application/octet-stream';
+      const isInlineSafe = safeMime.startsWith('image/') || safeMime === 'application/pdf';
+      const safeName = sanitizeFilename(record.sanitizedFilename);
+
       return reply
-        .header('Content-Type', record.mimeType)
-        .header('Content-Disposition', `inline; filename="${record.sanitizedFilename}"`)
+        .header('Content-Type', safeMime)
+        .header('Content-Disposition', `${isInlineSafe ? 'inline' : 'attachment'}; filename="${safeName}"`)
         .header('X-Content-Type-Options', 'nosniff')
+        .header('Content-Security-Policy', "default-src 'none'; sandbox")
         .send(buffer);
     },
   );

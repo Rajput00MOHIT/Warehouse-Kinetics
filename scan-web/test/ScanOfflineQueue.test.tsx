@@ -5,10 +5,12 @@ import {
   enqueueOfflineMutation,
   flushOfflineMutations,
   listOfflineMutations,
+  setOfflineQueueUser,
 } from '../src/services/offlineQueue.js';
 
 describe('DM16-03 Offline Store-and-Forward Scan Queue', () => {
   afterEach(() => {
+    setOfflineQueueUser(null);
     clearOfflineMutations();
   });
 
@@ -39,5 +41,58 @@ describe('DM16-03 Offline Store-and-Forward Scan Queue', () => {
       '/api/v1/putaway/tasks/p1/complete',
     ]);
     expect(listOfflineMutations().length).toBe(0);
+  });
+
+  it('P11-03 & P11-04: preserves scans queued mid-flush and deduplicates concurrent flushes with single-flight lock', async () => {
+    enqueueOfflineMutation({
+      url: '/api/v1/picking/tasks/t1/confirm-pick',
+      method: 'POST',
+      body: JSON.stringify({ pickedQtyBase: 1 }),
+    });
+
+    const sentIds: string[] = [];
+    let enqueuedMidFlush = false;
+
+    const p1 = flushOfflineMutations(async (item) => {
+      sentIds.push(item.id);
+      if (!enqueuedMidFlush) {
+        enqueuedMidFlush = true;
+        enqueueOfflineMutation({
+          url: '/api/v1/picking/tasks/t2/confirm-pick',
+          method: 'POST',
+          body: JSON.stringify({ pickedQtyBase: 2 }),
+        });
+      }
+      await new Promise((r) => setTimeout(r, 15));
+      return true;
+    });
+
+    // Second flush called immediately while first is in-flight
+    const p2 = flushOfflineMutations(async (item) => {
+      sentIds.push(item.id);
+      return true;
+    });
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.flushed).toBe(1);
+    expect(r2.flushed).toBe(1);
+    expect(sentIds).toHaveLength(1);
+    expect(listOfflineMutations()).toHaveLength(1);
+    expect(listOfflineMutations()[0]!.url).toBe('/api/v1/picking/tasks/t2/confirm-pick');
+  });
+
+  it('S8: isolates queued scans by operator userId and drops prior operator scans on switch', () => {
+    setOfflineQueueUser('operator-1');
+    enqueueOfflineMutation({
+      url: '/api/v1/picking/tasks/t1/confirm-pick',
+      method: 'POST',
+      body: JSON.stringify({ pickedQtyBase: 1 }),
+    });
+    expect(listOfflineMutations()).toHaveLength(1);
+    expect(listOfflineMutations()[0]!.userId).toBe('operator-1');
+
+    // Next operator logs in -> operator-1's queued scans are purged
+    setOfflineQueueUser('operator-2');
+    expect(listOfflineMutations()).toHaveLength(0);
   });
 });

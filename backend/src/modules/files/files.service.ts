@@ -1,3 +1,4 @@
+import type { QueryResultRow } from 'pg';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { INTERNAL_ROLES, type Role } from '@ops/contracts';
@@ -38,7 +39,7 @@ export interface StoredFileRecord {
   createdAt: string;
 }
 
-const ALLOWED_MIME_TYPES = new Set([
+export const ALLOWED_MIME_TYPES = new Set([
   'image/png',
   'image/jpeg',
   'image/webp',
@@ -48,30 +49,113 @@ const ALLOWED_MIME_TYPES = new Set([
   'text/csv',
 ]);
 
+const MIME_TO_EXTENSIONS: Record<string, readonly string[]> = {
+  'image/png': ['.png'],
+  'image/jpeg': ['.jpg', '.jpeg'],
+  'image/webp': ['.webp'],
+  'image/gif': ['.gif'],
+  'application/pdf': ['.pdf'],
+  'text/plain': ['.txt'],
+  'text/csv': ['.csv'],
+};
+
+const DANGEROUS_EXTENSIONS = new Set([
+  '.html', '.htm', '.xhtml', '.svg', '.xml', '.js', '.mjs', '.cjs', '.ts',
+  '.php', '.sh', '.bash', '.zsh', '.exe', '.bat', '.cmd', '.ps1', '.dll',
+  '.msi', '.jar', '.py', '.rb', '.pl', '.asp', '.aspx', '.jsp',
+]);
+
+function normalizeDeclaredMime(raw: string): string {
+  const base = raw.split(';')[0]!.trim().toLowerCase();
+  if (base === 'image/jpg') return 'image/jpeg';
+  return base;
+}
+
+function hasDisallowedControlBytes(buf: Buffer): boolean {
+  for (let i = 0; i < buf.length; i += 1) {
+    const b = buf[i]!;
+    if (b === 0 || (b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function detectVerifiedMime(buf: Buffer, declaredMime: string, filename: string): string {
+  const ext = path.extname(filename.split(/[/\\]/).pop() ?? '').toLowerCase();
+  if (DANGEROUS_EXTENSIONS.has(ext)) {
+    throw new AppError({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      message: `File extension ${ext} is not permitted.`,
+    });
+  }
+
+  const normDeclared = normalizeDeclaredMime(declaredMime || '');
+
   // Verify binary magic bytes for images and PDFs so client metadata is never blindly trusted
+  let detectedBinary: string | null = null;
   if (buf.length >= 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
-    return 'image/png';
+    detectedBinary = 'image/png';
+  } else if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    detectedBinary = 'image/jpeg';
+  } else if (buf.length >= 6 && (buf.subarray(0, 6).toString('ascii') === 'GIF87a' || buf.subarray(0, 6).toString('ascii') === 'GIF89a')) {
+    detectedBinary = 'image/gif';
+  } else if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
+    detectedBinary = 'image/webp';
+  } else if (buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === '%PDF') {
+    detectedBinary = 'application/pdf';
   }
-  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-    return 'image/jpeg';
+
+  if (detectedBinary) {
+    const allowedExts = MIME_TO_EXTENSIONS[detectedBinary] ?? [];
+    if (ext && !allowedExts.includes(ext)) {
+      throw new AppError({
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'File extension does not match detected file signature.',
+      });
+    }
+    if (normDeclared && normDeclared !== 'application/octet-stream' && normDeclared !== detectedBinary) {
+      throw new AppError({
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'Declared MIME type does not match detected file signature.',
+      });
+    }
+    return detectedBinary;
   }
-  if (buf.length >= 6 && (buf.subarray(0, 6).toString('ascii') === 'GIF87a' || buf.subarray(0, 6).toString('ascii') === 'GIF89a')) {
-    return 'image/gif';
+
+  if (hasDisallowedControlBytes(buf)) {
+    throw new AppError({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Unsupported or mismatched file signature. Allowed: PNG, JPEG, WEBP, GIF, PDF, CSV, TXT.',
+    });
   }
-  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
-    return 'image/webp';
+
+  const textSample = buf.subarray(0, 4096).toString('utf8');
+  if (/<(?:!doctype\s+html|html|head|body|script|iframe|object|embed|svg|xml)\b/i.test(textSample)) {
+    throw new AppError({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Active HTML/SVG/XML markup is not allowed in text uploads.',
+    });
   }
-  if (buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === '%PDF') {
-    return 'application/pdf';
-  }
-  const ext = path.extname(filename).toLowerCase();
-  if ((declaredMime === 'text/csv' || ext === '.csv') && !buf.includes(0)) {
+
+  if (ext === '.csv' && (!normDeclared || normDeclared === 'application/octet-stream' || normDeclared === 'text/csv' || normDeclared === 'text/plain' || normDeclared === 'application/vnd.ms-excel')) {
     return 'text/csv';
   }
-  if ((declaredMime === 'text/plain' || ext === '.txt') && !buf.includes(0)) {
+  if (ext === '.txt' && (!normDeclared || normDeclared === 'application/octet-stream' || normDeclared === 'text/plain')) {
     return 'text/plain';
   }
+  if (!ext && normDeclared === 'text/csv') {
+    return 'text/csv';
+  }
+  if (!ext && normDeclared === 'text/plain') {
+    return 'text/plain';
+  }
+
   throw new AppError({
     statusCode: 400,
     code: 'VALIDATION_ERROR',
@@ -79,13 +163,13 @@ function detectVerifiedMime(buf: Buffer, declaredMime: string, filename: string)
   });
 }
 
-function sanitizeFilename(raw: string): string {
-  const base = path.basename(raw || 'file');
+export function sanitizeFilename(raw: string): string {
+  const base = (raw || 'file').split(/[/\\]/).pop() ?? 'file';
   const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '');
   return (cleaned || 'file').slice(0, 120);
 }
 
-function mapRow(row: any): StoredFileRecord {
+function mapRow(row: QueryResultRow): StoredFileRecord {
   return {
     id: row.id,
     storageProvider: row.storage_provider,
@@ -206,7 +290,7 @@ export class FilesService {
       ],
     );
 
-    return mapRow(res.rows[0]);
+    return mapRow(res.rows[0]!);
   }
 
   public async listFiles(
@@ -256,7 +340,7 @@ export class FilesService {
     if (res.rows.length === 0) {
       throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'File not found.' });
     }
-    const record = mapRow(res.rows[0]);
+    const record = mapRow(res.rows[0]!);
     this.assertAccess(principal, record);
     const buffer = await this.adapter.getObject(record.objectKey);
     return { record, buffer };
@@ -268,7 +352,7 @@ export class FilesService {
     if (res.rows.length === 0) {
       throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'File not found.' });
     }
-    const record = mapRow(res.rows[0]);
+    const record = mapRow(res.rows[0]!);
     this.assertAccess(principal, record);
 
     await this.adapter.deleteObject(record.objectKey);

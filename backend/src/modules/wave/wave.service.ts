@@ -321,37 +321,52 @@ export class WaveService {
     actor: AuditActorContext,
   ): Promise<PickWave> {
     const pool = this.requirePool();
-    const row = await this.repo.findById(pool, waveId);
-    if (!row) {
-      throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Picking wave not found.' });
-    }
-    assertWarehouseScope(principal, row.warehouse_id);
-
-    await pool.query(
-      `UPDATE pick_waves
-       SET assigned_to = $2,
-           version = version + 1,
-           updated_at = CURRENT_TIMESTAMP
-       WHERE id = $1`,
-      [waveId, input.assignToUserId],
-    );
-
-    const waveOrders = await this.repo.listWaveOrders(pool, waveId);
-    for (const wo of waveOrders) {
-      if (wo.pickTaskId && wo.pickTaskStatus === 'pending') {
-        const taskRes = await pool.query<{ version: number }>(
-          `SELECT version FROM pick_tasks WHERE id = $1`,
-          [wo.pickTaskId],
-        );
-        const ver = taskRes.rows[0]?.version ?? 1;
-        await this.wh09Service!.assignPickTask(
-          principal,
-          wo.pickTaskId,
-          { assignToUserId: input.assignToUserId, version: ver },
-          actor,
-        );
+    await withTransaction(pool, async (tx) => {
+      const lockRes = await tx.query<{ warehouse_id: string; status: string }>(
+        `SELECT warehouse_id, status FROM pick_waves WHERE id = $1 FOR UPDATE`,
+        [waveId],
+      );
+      const row = lockRes.rows[0];
+      if (!row) {
+        throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Picking wave not found.' });
       }
-    }
+      assertWarehouseScope(principal, row.warehouse_id);
+
+      if (row.status === 'cancelled' || row.status === 'completed') {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: `Cannot assign wave in status '${row.status}'.`,
+        });
+      }
+
+      await tx.query(
+        `UPDATE pick_waves
+         SET assigned_to = $2,
+             version = version + 1,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1`,
+        [waveId, input.assignToUserId],
+      );
+
+      const waveOrders = await this.repo.listWaveOrders(tx, waveId);
+      for (const wo of waveOrders) {
+        if (wo.pickTaskId && wo.pickTaskStatus === 'pending') {
+          const taskRes = await tx.query<{ version: number; wave_id: string | null }>(
+            `SELECT version, wave_id FROM pick_tasks WHERE id = $1`,
+            [wo.pickTaskId],
+          );
+          if (taskRes.rows[0]?.wave_id !== waveId) continue;
+          const ver = taskRes.rows[0].version ?? 1;
+          await this.wh09Service!.assignPickTask(
+            principal,
+            wo.pickTaskId,
+            { assignToUserId: input.assignToUserId, version: ver },
+            actor,
+          );
+        }
+      }
+    });
 
     return this.getWaveDetail(principal, waveId);
   }
@@ -363,121 +378,129 @@ export class WaveService {
     actor: AuditActorContext,
   ): Promise<PickWave> {
     const pool = this.requirePool();
-    const row = await this.repo.findById(pool, waveId);
-    if (!row) {
-      throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Picking wave not found.' });
-    }
-    assertWarehouseScope(principal, row.warehouse_id);
-
-    if (row.status !== 'released' && row.status !== 'in_progress') {
-      throw new AppError({
-        statusCode: 409,
-        code: 'CONFLICT',
-        message: `Wave must be 'released' or 'in_progress' to execute batch picks (current: '${row.status}').`,
-      });
-    }
-
-    const lines = await this.repo.listConsolidatedLines(pool, waveId);
-    const targetGroup = lines.find(
-      (g) =>
-        g.locationId === input.locationId &&
-        g.productId === input.productId &&
-        (g.batchNumber ?? null) === (input.batchNumber ?? null),
-    );
-
-    if (!targetGroup || targetGroup.remainingQty <= 0) {
-      throw new AppError({
-        statusCode: 409,
-        code: 'CONFLICT',
-        message: 'No remaining pickable quantity for the specified location and SKU in this wave.',
-      });
-    }
-
-    if (input.pickedQtyBase > targetGroup.remainingQty) {
-      throw new AppError({
-        statusCode: 400,
-        code: 'VALIDATION_ERROR',
-        message: `Picked quantity (${input.pickedQtyBase}) exceeds wave remaining quantity (${targetGroup.remainingQty}).`,
-      });
-    }
-
-    let remainingToDistribute = input.pickedQtyBase;
-    let idx = 0;
-
-    for (const alloc of targetGroup.allocations) {
-      if (remainingToDistribute <= 0) break;
-      if (alloc.remainingQty <= 0) continue;
-
-      const qtyForLine = Math.min(remainingToDistribute, alloc.remainingQty);
-      remainingToDistribute = Math.round((remainingToDistribute - qtyForLine) * 10000) / 10000;
-      idx += 1;
-
-      // Ensure underlying WH-09 pick_task is in_progress (using authoritative Wh09Service)
-      const taskStateRes = await pool.query<{ status: string; version: number }>(
-        `SELECT status, version FROM pick_tasks WHERE id = $1`,
-        [alloc.pickTaskId],
+    await withTransaction(pool, async (tx) => {
+      const lockRes = await tx.query<{ warehouse_id: string; status: string }>(
+        `SELECT warehouse_id, status FROM pick_waves WHERE id = $1 FOR UPDATE`,
+        [waveId],
       );
-      let taskStatus = taskStateRes.rows[0]?.status;
-      let taskVersion = taskStateRes.rows[0]?.version ?? 1;
-
-      if (taskStatus === 'pending') {
-        const claimed = await this.wh09Service!.claimPickTask(
-          principal,
-          alloc.pickTaskId,
-          { version: taskVersion },
-          actor,
-        );
-        taskStatus = claimed.status;
-        taskVersion = claimed.version;
+      const row = lockRes.rows[0];
+      if (!row) {
+        throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Picking wave not found.' });
       }
-      if (taskStatus === 'assigned') {
-        const started = await this.wh09Service!.startPickTask(
-          principal,
-          alloc.pickTaskId,
-          { version: taskVersion },
-          actor,
-        );
-        taskStatus = started.status;
-        taskVersion = started.version;
+      assertWarehouseScope(principal, row.warehouse_id);
+
+      if (row.status !== 'released' && row.status !== 'in_progress') {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: `Wave must be 'released' or 'in_progress' to execute batch picks (current: '${row.status}').`,
+        });
       }
 
-      await this.wh09Service!.confirmPick(
-        principal,
-        alloc.pickTaskId,
-        {
-          taskLineId: alloc.pickTaskLineId,
-          locationId: input.locationId,
-          productId: input.productId,
-          pickedQtyBase: qtyForLine,
-          batchNumber: input.batchNumber ?? null,
-          idempotencyKey: `${input.idempotencyKey}-l${idx}`,
-          version: taskVersion,
-        },
-        actor,
+      const lines = await this.repo.listConsolidatedLines(tx, waveId);
+      const targetGroup = lines.find(
+        (g) =>
+          g.locationId === input.locationId &&
+          g.productId === input.productId &&
+          (g.batchNumber ?? null) === (input.batchNumber ?? null),
       );
-    }
 
-    // Recompute wave status from underlying pick_tasks
-    const tasksRes = await pool.query<{ status: string }>(
-      `SELECT pt.status
-       FROM pick_wave_orders pwo
-       JOIN pick_tasks pt ON pt.id = pwo.pick_task_id
-       WHERE pwo.wave_id = $1 AND pt.status <> 'cancelled'`,
-      [waveId],
-    );
-    const allCompleted =
-      tasksRes.rows.length > 0 &&
-      tasksRes.rows.every((t) => t.status === 'completed' || t.status === 'short_closed');
+      if (!targetGroup || targetGroup.remainingQty <= 0) {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: 'No remaining pickable quantity for the specified location and SKU in this wave.',
+        });
+      }
 
-    await pool.query(
-      `UPDATE pick_waves
-       SET status = $2::varchar,
-           completed_at = CASE WHEN $2::varchar = 'completed' THEN CURRENT_TIMESTAMP ELSE completed_at END,
-           version = version + 1,
-           updated_at = CURRENT_TIMESTAMP
-       WHERE id = $1`,
-      [waveId, allCompleted ? 'completed' : 'in_progress'],
-    );
+      if (input.pickedQtyBase > targetGroup.remainingQty) {
+        throw new AppError({
+          statusCode: 400,
+          code: 'VALIDATION_ERROR',
+          message: `Picked quantity (${input.pickedQtyBase}) exceeds wave remaining quantity (${targetGroup.remainingQty}).`,
+        });
+      }
+
+      let remainingToDistribute = input.pickedQtyBase;
+      let idx = 0;
+
+      for (const alloc of targetGroup.allocations) {
+        if (remainingToDistribute <= 0) break;
+        if (alloc.remainingQty <= 0) continue;
+
+        const qtyForLine = Math.min(remainingToDistribute, alloc.remainingQty);
+        remainingToDistribute = Math.round((remainingToDistribute - qtyForLine) * 10000) / 10000;
+        idx += 1;
+
+        const taskStateRes = await tx.query<{ status: string; version: number }>(
+          `SELECT status, version FROM pick_tasks WHERE id = $1`,
+          [alloc.pickTaskId],
+        );
+        let taskStatus = taskStateRes.rows[0]?.status;
+        let taskVersion = taskStateRes.rows[0]?.version ?? 1;
+
+        if (taskStatus === 'pending') {
+          const claimed = await this.wh09Service!.claimPickTask(
+            principal,
+            alloc.pickTaskId,
+            { version: taskVersion },
+            actor,
+            tx,
+          );
+          taskStatus = claimed.status;
+          taskVersion = claimed.version;
+        }
+        if (taskStatus === 'assigned') {
+          const started = await this.wh09Service!.startPickTask(
+            principal,
+            alloc.pickTaskId,
+            { version: taskVersion },
+            actor,
+            tx,
+          );
+          taskStatus = started.status;
+          taskVersion = started.version;
+        }
+
+        await this.wh09Service!.confirmPick(
+          principal,
+          alloc.pickTaskId,
+          {
+            taskLineId: alloc.pickTaskLineId,
+            locationId: input.locationId,
+            productId: input.productId,
+            pickedQtyBase: qtyForLine,
+            batchNumber: input.batchNumber ?? null,
+            idempotencyKey: `${input.idempotencyKey}-l${idx}`,
+            version: taskVersion,
+          },
+          actor,
+          tx,
+        );
+      }
+
+      // Recompute wave status from underlying pick_tasks
+      const tasksRes = await tx.query<{ status: string }>(
+        `SELECT pt.status
+         FROM pick_wave_orders pwo
+         JOIN pick_tasks pt ON pt.id = pwo.pick_task_id
+         WHERE pwo.wave_id = $1 AND pwo.is_active = true AND pt.status <> 'cancelled'`,
+        [waveId],
+      );
+      const allCompleted =
+        tasksRes.rows.length > 0 &&
+        tasksRes.rows.every((t) => t.status === 'completed' || t.status === 'short_closed');
+
+      await tx.query(
+        `UPDATE pick_waves
+         SET status = $2::varchar,
+             completed_at = CASE WHEN $2::varchar = 'completed' THEN CURRENT_TIMESTAMP ELSE completed_at END,
+             version = version + 1,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1`,
+        [waveId, allCompleted ? 'completed' : 'in_progress'],
+      );
+    });
 
     return this.getWaveDetail(principal, waveId);
   }
@@ -489,21 +512,26 @@ export class WaveService {
     actor: AuditActorContext,
   ): Promise<PickWave> {
     const pool = this.requirePool();
-    const row = await this.repo.findById(pool, waveId);
-    if (!row) {
-      throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Picking wave not found.' });
-    }
-    assertWarehouseScope(principal, row.warehouse_id);
-
-    if (row.status === 'in_progress' || row.status === 'completed') {
-      throw new AppError({
-        statusCode: 409,
-        code: 'CONFLICT',
-        message: `Cannot cancel wave in status '${row.status}'.`,
-      });
-    }
 
     await withTransaction(pool, async (tx) => {
+      const lockRes = await tx.query<{ warehouse_id: string; status: string }>(
+        `SELECT warehouse_id, status FROM pick_waves WHERE id = $1 FOR UPDATE`,
+        [waveId],
+      );
+      const row = lockRes.rows[0];
+      if (!row) {
+        throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Picking wave not found.' });
+      }
+      assertWarehouseScope(principal, row.warehouse_id);
+
+      if (row.status === 'in_progress' || row.status === 'completed' || row.status === 'cancelled') {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: `Cannot cancel wave in status '${row.status}'.`,
+        });
+      }
+
       await tx.query(
         `UPDATE pick_waves
          SET status = 'cancelled',

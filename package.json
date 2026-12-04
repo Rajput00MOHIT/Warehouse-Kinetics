@@ -15,7 +15,7 @@
     "dev:frontend": "npm run dev --workspace=@ops/web",
     "dev:scan": "npm run dev --workspace=@ops/scan-web",
     "build": "npm run build --workspace=@ops/contracts && npm run build --workspace=@ops/ui && npm run build --workspace=@ops/api && npm run build --workspace=@ops/web && npm run build --workspace=@ops/scan-web",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "npm run build --workspace=@ops/contracts && npm run build --workspace=@ops/ui && npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,json,css,md}\"",
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,css,md}\"",

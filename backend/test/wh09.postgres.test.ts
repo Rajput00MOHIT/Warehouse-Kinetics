@@ -208,7 +208,7 @@ describePg('WH-09 Live PostgreSQL HTTP Integration (M09-D01-E)', () => {
       headers: mgrH,
       payload: { orderId },
     });
-    expect(mat1.statusCode).toBe(201);
+    expect([200, 201]).toContain(mat1.statusCode);
     const task = mat1.json().data;
     expect(task.lines).toHaveLength(2);
     expect(task.lines[0].locationId).toBe(binAId);

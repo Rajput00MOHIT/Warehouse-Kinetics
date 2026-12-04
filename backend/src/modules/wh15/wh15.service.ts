@@ -30,6 +30,7 @@ import {
   maskSecretHint,
   sanitizeHeaders,
   validateOutboundEndpointUrl,
+  validateOutboundEndpointUrlWithDns,
   verifyHmacSignature,
 } from './wh15.crypto.js';
 import {
@@ -629,6 +630,10 @@ export class Wh15Service {
     );
 
     for (const item of claimed) {
+      const stillOwned = await this.repo.renewOutboxLease(this.pool, item.id, workerId);
+      if (!stillOwned) {
+        continue;
+      }
       const started = Date.now();
       const connector = await this.repo.findConnectorById(this.pool, item.connector_id);
       if (!connector || connector.status !== 'active' || !connector.endpoint_url) {
@@ -636,6 +641,7 @@ export class Wh15Service {
           this.repo.recordAttemptAndTransitionOutbox(tx, {
             outboxId: item.id,
             warehouseId: item.warehouse_id,
+            workerId,
             attemptNumber: item.attempt_count + 1,
             outcome: 'permanent_failure',
             nextStatus: 'dead_letter',
@@ -666,6 +672,25 @@ export class Wh15Service {
       const timeoutMs = this.config.OUTBOUND_DELIVERY_TIMEOUT_MS ?? 10000;
 
       try {
+        try {
+          await validateOutboundEndpointUrlWithDns(connector.endpoint_url, this.config.NODE_ENV);
+        } catch (ssrfErr) {
+          await withTransaction(this.pool, (tx) =>
+            this.repo.recordAttemptAndTransitionOutbox(tx, {
+              outboxId: item.id,
+              warehouseId: item.warehouse_id,
+              workerId,
+              attemptNumber: item.attempt_count + 1,
+              outcome: 'permanent_failure',
+              nextStatus: 'dead_letter',
+              errorCode: 'SSRF_BLOCKED',
+              errorMessage: ssrfErr instanceof Error ? ssrfErr.message : 'Outbound endpointUrl blocked by SSRF policy.',
+              durationMs: Date.now() - started,
+            }),
+          );
+          continue;
+        }
+
         const signingCreds = await this.repo.getActiveCredentials(this.pool, connector.id, 'signing_secret');
         if (signingCreds[0]?.encrypted_ciphertext && signingCreds[0].iv_b64 && signingCreds[0].auth_tag_b64) {
           const secret = decryptSecret(
@@ -693,6 +718,7 @@ export class Wh15Service {
             this.repo.recordAttemptAndTransitionOutbox(tx, {
               outboxId: item.id,
               warehouseId: item.warehouse_id,
+              workerId,
               attemptNumber: item.attempt_count + 1,
               outcome: 'success',
               nextStatus: 'delivered',
@@ -713,6 +739,7 @@ export class Wh15Service {
             this.repo.recordAttemptAndTransitionOutbox(tx, {
               outboxId: item.id,
               warehouseId: item.warehouse_id,
+              workerId,
               attemptNumber: nextAttempt,
               outcome: isPermanent ? 'permanent_failure' : 'transient_failure',
               nextStatus: exhausted ? 'dead_letter' : 'failed_retryable',
@@ -739,6 +766,7 @@ export class Wh15Service {
           this.repo.recordAttemptAndTransitionOutbox(tx, {
             outboxId: item.id,
             warehouseId: item.warehouse_id,
+            workerId,
             attemptNumber: nextAttempt,
             outcome: isDecryptErr ? 'permanent_failure' : 'transient_failure',
             nextStatus: exhausted ? 'dead_letter' : 'failed_retryable',

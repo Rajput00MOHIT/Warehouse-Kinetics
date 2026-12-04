@@ -298,4 +298,79 @@ describePg('WH-15 Live PostgreSQL Integrations, Outbox & DLQ Tests (WH15-D01)', 
     });
     expect(delList.json().data.some((i: { id: string }) => i.id === outboxId)).toBe(true);
   });
+
+  it('P8-05 & P8-06: fences stale outbox workers and never purges undelivered outbox payloads', async () => {
+    const { Wh15Repository } = await import('../src/modules/wh15/wh15.repository.js');
+    const repo = new Wh15Repository(pool!);
+    const connRow = await pool!.query<{ id: string }>(
+      `SELECT id FROM integration_connectors WHERE warehouse_id = $1 LIMIT 1`,
+      [warehouseId],
+    );
+    const connectorId = connRow.rows[0]!.id;
+
+    const enqRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/integrations/outbox/enqueue',
+      headers: { 'x-actor-id': adminId, 'x-actor-role': 'warehouse_admin' },
+      payload: {
+        connectorId,
+        warehouseId,
+        eventType: 'shipment.dispatched',
+        aggregateType: 'shipment',
+        aggregateId: randomUUID(),
+        idempotencyKey: `p805-${Date.now()}`,
+        payload: { shipmentNumber: 'SHP-P805' },
+      },
+    });
+    expect(enqRes.statusCode).toBe(201);
+    const outId = enqRes.json().data.id as string;
+
+    // P8-06: Set purge_after_at in the past while still 'pending' -> purge must NOT null payload
+    await pool!.query(`UPDATE integration_outbound_outbox SET purge_after_at = NOW() - INTERVAL '1 day' WHERE id = $1`, [outId]);
+    await repo.purgeExpiredPayloads(pool!);
+    const afterPurgePending = await repo.findOutboxById(pool!, outId);
+    expect(afterPurgePending?.payload).toEqual({ shipmentNumber: 'SHP-P805' });
+
+    // P8-05: worker-1 claims, lease expires, worker-2 claims -> worker-1 is fenced
+    const c1 = await repo.claimOutboxBatch(pool!, 'worker-1', 10);
+    expect(c1.some((r) => r.id === outId)).toBe(true);
+
+    await pool!.query(`UPDATE integration_outbound_outbox SET locked_until = NOW() - INTERVAL '5 seconds' WHERE id = $1`, [outId]);
+    const c2 = await repo.claimOutboxBatch(pool!, 'worker-2', 10);
+    expect(c2.some((r) => r.id === outId)).toBe(true);
+
+    expect(await repo.renewOutboxLease(pool!, outId, 'worker-1')).toBe(false);
+    expect(
+      await repo.recordAttemptAndTransitionOutbox(pool!, {
+        outboxId: outId,
+        warehouseId,
+        workerId: 'worker-1',
+        attemptNumber: 1,
+        outcome: 'success',
+        nextStatus: 'delivered',
+        httpStatus: 200,
+        durationMs: 10,
+      }),
+    ).toBe(false);
+
+    // worker-2 still owns the lease and transitions it cleanly
+    expect(await repo.renewOutboxLease(pool!, outId, 'worker-2')).toBe(true);
+    expect(
+      await repo.recordAttemptAndTransitionOutbox(pool!, {
+        outboxId: outId,
+        warehouseId,
+        workerId: 'worker-2',
+        attemptNumber: 1,
+        outcome: 'success',
+        nextStatus: 'delivered',
+        httpStatus: 200,
+        durationMs: 12,
+      }),
+    ).toBe(true);
+
+    // Now that it is 'delivered', purgeExpiredPayloads purges its payload
+    await repo.purgeExpiredPayloads(pool!);
+    const afterPurgeDelivered = await repo.findOutboxById(pool!, outId);
+    expect(afterPurgeDelivered?.payload).toBeNull();
+  });
 });

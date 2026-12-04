@@ -3,14 +3,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
-  Eye,
-  FileCheck2,
   Image as ImageIcon,
   Layers,
-  Plus,
-  RefreshCw,
   ShieldAlert,
-  Undo2,
 } from 'lucide-react';
 import {
   DAMAGE_APPROVE_ROLES,
@@ -301,10 +296,10 @@ export function DamageWorkspacePage() {
       if (incRes.pagination) {
         setPagination(incRes.pagination);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       pushToast({
         title: 'Failed to load damage incidents',
-        description: err.message ?? 'An error occurred while fetching damage data.',
+        description: (err instanceof Error ? err.message : undefined) ?? 'An error occurred while fetching damage data.',
         tone: 'danger',
       });
     } finally {
@@ -338,10 +333,10 @@ export function DamageWorkspacePage() {
           approvedDisposition: res.approvedDisposition ?? res.recommendedDisposition ?? 'return_to_stock',
         }));
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       pushToast({
         title: 'Failed to load incident detail',
-        description: err.message ?? 'An error occurred while fetching details.',
+        description: (err instanceof Error ? err.message : undefined) ?? 'An error occurred while fetching details.',
         tone: 'danger',
       });
       setActiveIncident(null);
@@ -429,10 +424,10 @@ export function DamageWorkspacePage() {
       });
       void loadData();
       handleOpenDetail(created.id);
-    } catch (err: any) {
+    } catch (err: unknown) {
       pushToast({
         title: 'Reporting Failed',
-        description: err.message ?? 'Could not report damage incident.',
+        description: (err instanceof Error ? err.message : undefined) ?? 'Could not report damage incident.',
         tone: 'danger',
       });
     } finally {
@@ -464,10 +459,10 @@ export function DamageWorkspacePage() {
       setIsInspectDrawerOpen(false);
       setActiveIncident(updated);
       void loadData();
-    } catch (err: any) {
+    } catch (err: unknown) {
       pushToast({
         title: 'Inspection Submission Failed',
-        description: err.message ?? 'Could not record inspection.',
+        description: (err instanceof Error ? err.message : undefined) ?? 'Could not record inspection.',
         tone: 'danger',
       });
     } finally {
@@ -499,10 +494,10 @@ export function DamageWorkspacePage() {
       setIsApproveDrawerOpen(false);
       setActiveIncident(updated);
       void loadData();
-    } catch (err: any) {
+    } catch (err: unknown) {
       pushToast({
         title: 'Approval Failed',
-        description: err.message ?? 'Could not approve disposition.',
+        description: (err instanceof Error ? err.message : undefined) ?? 'Could not approve disposition.',
         tone: 'danger',
       });
     } finally {
@@ -533,10 +528,10 @@ export function DamageWorkspacePage() {
       setIsExecuteDrawerOpen(false);
       setActiveIncident(updated);
       void loadData();
-    } catch (err: any) {
+    } catch (err: unknown) {
       pushToast({
         title: 'Execution Failed',
-        description: err.message ?? 'Could not execute disposition.',
+        description: (err instanceof Error ? err.message : undefined) ?? 'Could not execute disposition.',
         tone: 'danger',
       });
     } finally {
@@ -568,10 +563,10 @@ export function DamageWorkspacePage() {
       setIsEvidenceDrawerOpen(false);
       setEvidenceForm({ evidenceType: 'photo', fileName: '', fileUrl: '', caption: '' });
       void loadIncidentDetail(activeIncident.id);
-    } catch (err: any) {
+    } catch (err: unknown) {
       pushToast({
         title: 'Evidence Upload Failed',
-        description: err.message ?? 'Could not link evidence.',
+        description: (err instanceof Error ? err.message : undefined) ?? 'Could not link evidence.',
         tone: 'danger',
       });
     } finally {
@@ -597,10 +592,10 @@ export function DamageWorkspacePage() {
       setCancelNotes('');
       setActiveIncident(updated);
       void loadData();
-    } catch (err: any) {
+    } catch (err: unknown) {
       pushToast({
         title: 'Cancellation Failed',
-        description: err.message ?? 'Could not cancel incident.',
+        description: (err instanceof Error ? err.message : undefined) ?? 'Could not cancel incident.',
         tone: 'danger',
       });
     } finally {

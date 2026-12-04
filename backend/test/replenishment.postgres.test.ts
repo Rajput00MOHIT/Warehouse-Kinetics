@@ -390,4 +390,106 @@ describePg('WMS-REPLENISH01: Intelligent Replenishment & Forward-Pick Optimizati
     hasGlobalAccess = true;
     currentWarehouseAccess = [];
   });
+
+  it('P10-5, P10-6, P10-7: serializes concurrent execute with FOR UPDATE and scopes idempotency keys per recommendation', async () => {
+    const headers = { 'x-actor-id': userId, 'x-actor-role': 'warehouse_admin' };
+    // Reset FP-01 balance to 0 and RES-FAR to 50 so evaluation creates a clean recommendation
+    await pool.query(
+      `UPDATE inventory_balances SET on_hand_qty_base = 0, reserved_qty_base = 0 WHERE location_id = $1 AND product_id = $2`,
+      [pickLocId, productId],
+    );
+    await pool.query(
+      `UPDATE inventory_balances SET on_hand_qty_base = 200, reserved_qty_base = 0 WHERE location_id = $1 AND product_id = $2`,
+      [farReserveLocId, productId],
+    );
+
+    const eval1 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/replenishment/plans/evaluate',
+      headers,
+      payload: { warehouseId: whId, autoPlan: true },
+    });
+    expect(eval1.statusCode).toBe(200);
+    const rec1 = eval1.json().data.recommendations[0];
+    expect(rec1).toBeTruthy();
+
+    // Concurrent execute on rec1: only one succeeds (200), the other sees completed (409)
+    const [execA, execB] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/replenishment/recommendations/${rec1.id}/execute`,
+        headers,
+        payload: { sourceLocationId: farReserveLocId },
+      }),
+      app.inject({
+        method: 'POST',
+        url: `/api/v1/replenishment/recommendations/${rec1.id}/execute`,
+        headers,
+        payload: { sourceLocationId: farReserveLocId },
+      }),
+    ]);
+    const statuses = [execA.statusCode, execB.statusCode].sort();
+    expect(statuses).toEqual([200, 409]);
+
+    const fpAfterConcurrent = await pool.query<{ qty: string }>(
+      `SELECT COALESCE(SUM(on_hand_qty_base), 0)::text AS qty FROM inventory_balances WHERE location_id = $1 AND product_id = $2`,
+      [pickLocId, productId],
+    );
+    expect(Number(fpAfterConcurrent.rows[0]?.qty)).toBe(rec1.recommendedQtyBase);
+
+    // Create a second recommendation rec2 and test idempotency key scoping + replay
+    await pool.query(
+      `UPDATE inventory_balances SET on_hand_qty_base = 0, reserved_qty_base = 0 WHERE location_id = $1 AND product_id = $2`,
+      [pickLocId, productId],
+    );
+    const eval2 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/replenishment/plans/evaluate',
+      headers,
+      payload: { warehouseId: whId, autoPlan: true },
+    });
+    const rec2 = eval2.json().data.recommendations[0];
+    const sharedKey = `shared-rpl-key-${Date.now()}`;
+
+    const r2Exec1 = await app.inject({
+      method: 'POST',
+      url: `/api/v1/replenishment/recommendations/${rec2.id}/execute`,
+      headers,
+      payload: { sourceLocationId: farReserveLocId, qtyBase: 5, idempotencyKey: sharedKey },
+    });
+    expect(r2Exec1.statusCode).toBe(200);
+    expect(r2Exec1.json().data.movedQtyBase).toBe(5);
+
+    // Same key on same recommendation replays cleanly without over-counting
+    const r2Replay = await app.inject({
+      method: 'POST',
+      url: `/api/v1/replenishment/recommendations/${rec2.id}/execute`,
+      headers,
+      payload: { sourceLocationId: farReserveLocId, qtyBase: 5, idempotencyKey: sharedKey },
+    });
+    expect(r2Replay.statusCode).toBe(200);
+    expect(r2Replay.json().data.movedQtyBase).toBe(5);
+
+    // Create a third recommendation rec3 and reuse sharedKey: must execute rec3, not return rec2
+    await pool.query(
+      `UPDATE inventory_balances SET on_hand_qty_base = 0, reserved_qty_base = 0 WHERE location_id = $1 AND product_id = $2`,
+      [pickLocId, productId],
+    );
+    const eval3 = await app.inject({
+      method: 'POST',
+      url: '/api/v1/replenishment/plans/evaluate',
+      headers,
+      payload: { warehouseId: whId, autoPlan: true },
+    });
+    const rec3 = eval3.json().data.recommendations[0];
+    const r3Exec = await app.inject({
+      method: 'POST',
+      url: `/api/v1/replenishment/recommendations/${rec3.id}/execute`,
+      headers,
+      payload: { sourceLocationId: farReserveLocId, qtyBase: 5, idempotencyKey: sharedKey },
+    });
+    expect(r3Exec.statusCode).toBe(200);
+    expect(r3Exec.json().data.id).toBe(rec3.id);
+    expect(r3Exec.json().data.movedQtyBase).toBe(5);
+  });
 });

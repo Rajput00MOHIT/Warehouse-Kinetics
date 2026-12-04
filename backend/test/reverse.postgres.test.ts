@@ -1,3 +1,4 @@
+import type { Role } from '@ops/contracts';
 import { createHmac, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -42,7 +43,7 @@ describePg('WMS-REVERSE01: Carrier-Linked Reverse Logistics Live PostgreSQL Test
     const whHeader = req.headers['x-warehouse-ids'] as string | undefined;
     req.principal = {
       userId: actorId,
-      roles: [actorRole as any],
+      roles: [actorRole as Role],
       hasGlobalWarehouseAccess: global,
       warehouseIds: whHeader ? whHeader.split(',') : [warehouseId],
     };
@@ -442,5 +443,94 @@ describePg('WMS-REVERSE01: Carrier-Linked Reverse Logistics Live PostgreSQL Test
       },
     });
     expect(crossWh.statusCode).toBe(403);
+  });
+
+  it('S3 (P7-04 / P8-02): requires webhook secret, verifies HMAC on raw body, and matches AWB to account', async () => {
+    // 1. Account without webhookSecret must reject reverse webhooks with 401
+    const noSecretAcctRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/carriers/accounts',
+      headers: { 'x-actor-id': adminUserId, 'x-actor-role': 'warehouse_admin' },
+      payload: {
+        warehouseId,
+        providerCode: 'shiprocket',
+        accountName: 'No Secret Reverse Account',
+        accountCode: `REV-NOSEC-${suffix}`,
+        environment: 'sandbox',
+      },
+    });
+    expect(noSecretAcctRes.statusCode).toBe(201);
+    const noSecretAccountId = noSecretAcctRes.json().data.id as string;
+
+    const noSecretWhRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/reverse-shipments/webhooks/${noSecretAccountId}`,
+      payload: { awb: awbNumber, current_status: 'IN_TRANSIT' },
+    });
+    expect(noSecretWhRes.statusCode).toBe(401);
+
+    // 2. Account in another warehouse cannot update another account's reverse AWB (404)
+    const otherSecret = 'whsec_other_reverse_secret_999';
+    const otherAcctRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/carriers/accounts',
+      headers: { 'x-actor-id': adminUserId, 'x-actor-role': 'warehouse_admin' },
+      payload: {
+        warehouseId: otherWarehouseId,
+        providerCode: 'shiprocket',
+        accountName: 'Other Warehouse Reverse Account',
+        accountCode: `REV-OTH-${suffix}`,
+        environment: 'sandbox',
+        webhookSecret: otherSecret,
+      },
+    });
+    expect(otherAcctRes.statusCode).toBe(201);
+    const otherAccountId = otherAcctRes.json().data.id as string;
+
+    const crossPayload = JSON.stringify({
+      awb: awbNumber,
+      current_status: 'PICKED_UP',
+      event_id: `rev-cross-${suffix}`,
+    });
+    const crossSig = createHmac('sha256', otherSecret).update(crossPayload).digest('hex');
+    const crossWhRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/reverse-shipments/webhooks/${otherAccountId}`,
+      headers: {
+        'content-type': 'application/json',
+        'x-shiprocket-hmac-sha256': crossSig,
+      },
+      payload: crossPayload,
+    });
+    expect(crossWhRes.statusCode).toBe(404);
+
+    // 3. HMAC must be verified against raw HTTP body bytes, not re-serialized JSON
+    const rawBody = `{  "awb": "${awbNumber}",  "current_status": "OUT_FOR_PICKUP",  "event_id": "rev-raw-${suffix}" }`;
+    const reserializedSig = createHmac('sha256', webhookSecret)
+      .update(JSON.stringify(JSON.parse(rawBody)))
+      .digest('hex');
+    const badRawRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/reverse-shipments/webhooks/${accountId}`,
+      headers: {
+        'content-type': 'application/json',
+        'x-shiprocket-hmac-sha256': reserializedSig,
+      },
+      payload: rawBody,
+    });
+    expect(badRawRes.statusCode).toBe(401);
+
+    const validRawSig = createHmac('sha256', webhookSecret).update(rawBody).digest('hex');
+    const okRawRes = await app.inject({
+      method: 'POST',
+      url: `/api/v1/reverse-shipments/webhooks/${accountId}`,
+      headers: {
+        'content-type': 'application/json',
+        'x-shiprocket-hmac-sha256': validRawSig,
+      },
+      payload: rawBody,
+    });
+    expect(okRawRes.statusCode).toBe(200);
+    expect(okRawRes.json().data.processed).toBe(1);
   });
 });

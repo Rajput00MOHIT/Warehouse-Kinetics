@@ -7,7 +7,6 @@ import { listCapacityLocations } from '../../services/scanApi.js';
 
 export function ScanLocationCheckPage() {
   const [warehouseId, setWarehouseId] = useState('');
-  const [locationCode, setLocationCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [match, setMatch] = useState<LocationUtilization | null>(null);
@@ -18,7 +17,6 @@ export function ScanLocationCheckPage() {
       setError('Enter Warehouse UUID and scan or enter Location Code.');
       return;
     }
-    setLocationCode(code);
     setLoading(true);
     setError(null);
     setMatch(null);

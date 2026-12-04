@@ -14,6 +14,8 @@ export function hashSessionToken(rawToken: string): string {
   return createHash('sha256').update(rawToken).digest('hex');
 }
 
+const DUMMY_PASSWORD_HASH = `scrypt$16384$8$1$${'0'.repeat(32)}$${'0'.repeat(128)}`;
+
 export class AuthService {
   private readonly repo = new AuthRepository();
 
@@ -37,16 +39,9 @@ export class AuthService {
     const pool = this.requirePool();
     const user = await this.repo.findUserByEmail(pool, email);
 
-    if (!user || !user.is_active) {
-      throw new AppError({
-        statusCode: 401,
-        code: 'AUTHENTICATION_REQUIRED',
-        message: 'Invalid email or password.',
-      });
-    }
-
-    const valid = await verifyPassword(password, user.password_hash);
-    if (!valid) {
+    // Always run scrypt verification to prevent email enumeration via response timing (S10).
+    const valid = await verifyPassword(password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
+    if (!user || !user.is_active || !valid) {
       throw new AppError({
         statusCode: 401,
         code: 'AUTHENTICATION_REQUIRED',
@@ -315,6 +310,13 @@ export class AuthService {
           message: 'Invited user account not found.',
         });
       }
+      if (!user.is_active) {
+        throw new AppError({
+          statusCode: 403,
+          code: 'PERMISSION_DENIED',
+          message: 'Deactivated user accounts cannot accept invitations.',
+        });
+      }
 
       const marked = await this.repo.markAuthTokenUsed(tx, tokenRow.id);
       if (!marked) {
@@ -329,7 +331,7 @@ export class AuthService {
       await this.repo.updateUserPassword(tx, {
         userId: user.id,
         passwordHash: newHash,
-        activateUser: true,
+        activateUser: false,
         ...(fullName?.trim() ? { fullName: fullName.trim() } : {}),
       });
 

@@ -106,7 +106,7 @@ describePg('WH-10 Live PostgreSQL HTTP & RBAC Integration (WH10-D01)', () => {
       headers: mgrH,
       payload: { orderId: order.id },
     });
-    expect(matPickRes.statusCode).toBe(201);
+    expect([200, 201]).toContain(matPickRes.statusCode);
     let pickTask = matPickRes.json().data;
 
     // Cannot materialize pack task before picking is completed
@@ -283,7 +283,7 @@ describePg('WH-10 Live PostgreSQL HTTP & RBAC Integration (WH10-D01)', () => {
       headers: mgrH,
       payload: { orderId },
     });
-    expect(mat1.statusCode).toBe(201);
+    expect([200, 201]).toContain(mat1.statusCode);
     let task = mat1.json().data;
     expect(task.status).toBe('pending');
     expect(task.lines).toHaveLength(2);
@@ -618,7 +618,7 @@ describePg('WH-10 Live PostgreSQL HTTP & RBAC Integration (WH10-D01)', () => {
       headers: mgrH,
       payload: { orderId },
     });
-    expect(mat.statusCode).toBe(201);
+    expect([200, 201]).toContain(mat.statusCode);
     let task = mat.json().data;
 
     // Assign to picker

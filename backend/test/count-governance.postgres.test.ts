@@ -298,4 +298,60 @@ describePg('Task #47 (Backlog 08 · R04/DM-06): Advanced Inventory Count Governa
 
     currentRoles = origRoles;
   });
+
+  it('P3-08 & S7: preserves per-batch lines on count trigger and blocks cross-warehouse dual-count spoofing', async () => {
+    // S7: User scoped to whOtherId cannot submit dual count for whId's line by passing warehouseId=whOtherId
+    const trig = await app.inject({
+      method: 'POST',
+      url: '/api/v1/count-governance/triggers/fire',
+      payload: { warehouseId: whId, triggerType: 'pick_discrepancy', productId, locationId: locId },
+    });
+    expect(trig.statusCode).toBe(201);
+    const sId = trig.json().data.cycleCountSessionId as string;
+    const lRes = await pool.query<{ id: string }>(`SELECT id FROM cycle_count_lines WHERE session_id = $1 LIMIT 1`, [sId]);
+    const lId = lRes.rows[0]!.id;
+
+    hasGlobalAccess = false;
+    currentWarehouseAccess = [whOtherId];
+    const spoofRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/count-governance/dual-verifications',
+      payload: { warehouseId: whOtherId, sessionId: sId, cycleCountLineId: lId, countedQtyBase: 10 },
+    });
+    expect(spoofRes.statusCode).toBe(403);
+    hasGlobalAccess = true;
+    currentWarehouseAccess = [];
+
+    // P3-08: Batch-tracked product with 2 batches creates 2 cycle_count_lines with exact batch_number
+    const batchProdId = randomUUID();
+    await pool.query(
+      `INSERT INTO products (id, client_id, sku_code, name, base_uom, status, track_batch)
+       VALUES ($1, $2, $3, 'Batch Trigger SKU', 'unit', 'active', true)`,
+      [batchProdId, clientId, `BATCH-TRIG-${Date.now()}`],
+    );
+    await pool.query(
+      `INSERT INTO inventory_balances (
+         id, warehouse_id, client_id, product_id, location_id, base_uom, stock_state, batch_number, on_hand_qty_base, reserved_qty_base
+       ) VALUES
+         ($1, $3, $4, $5, $6, 'unit', 'available', 'BATCH-A', 6, 0),
+         ($2, $3, $4, $5, $6, 'unit', 'available', 'BATCH-B', 10, 0)`,
+      [randomUUID(), randomUUID(), whId, clientId, batchProdId, locId],
+    );
+
+    const batchTrig = await app.inject({
+      method: 'POST',
+      url: '/api/v1/count-governance/triggers/fire',
+      payload: { warehouseId: whId, triggerType: 'zero_pick_confirmation', productId: batchProdId, locationId: locId },
+    });
+    expect(batchTrig.statusCode).toBe(201);
+    const batchSessionId = batchTrig.json().data.cycleCountSessionId as string;
+    const batchLines = await pool.query<{ batch_number: string | null; system_qty_snapshot: string }>(
+      `SELECT batch_number, system_qty_snapshot FROM cycle_count_lines WHERE session_id = $1 ORDER BY batch_number`,
+      [batchSessionId],
+    );
+    expect(batchLines.rows.map((r) => ({ batch: r.batch_number, qty: Number(r.system_qty_snapshot) }))).toEqual([
+      { batch: 'BATCH-A', qty: 6 },
+      { batch: 'BATCH-B', qty: 10 },
+    ]);
+  });
 });

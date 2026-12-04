@@ -1,9 +1,10 @@
+import type { QueryResultRow } from 'pg';
 import { randomUUID } from 'node:crypto';
 import type { LabelEntityType, LabelFormat, LabelSize } from '@ops/contracts';
 import type { DbPool } from '../../db/connection.js';
 import { assertWarehouseScope, type RequestPrincipal } from '../../middleware/auth.js';
 import { AppError } from '../../utils/errors.js';
-import { LabelService } from './label.service.js';
+import type { LabelService } from './label.service.js';
 import { dispatchTcp9100Job } from './printer.adapter.js';
 
 export interface LabelPrinterRecord {
@@ -36,7 +37,7 @@ export interface LabelPrintJobRecord {
   completedAt: string | null;
 }
 
-function mapPrinter(row: any): LabelPrinterRecord {
+function mapPrinter(row: QueryResultRow): LabelPrinterRecord {
   return {
     id: row.id,
     warehouseId: row.warehouse_id,
@@ -54,7 +55,7 @@ function mapPrinter(row: any): LabelPrinterRecord {
   };
 }
 
-function mapJob(row: any): LabelPrintJobRecord {
+function mapJob(row: QueryResultRow): LabelPrintJobRecord {
   return {
     id: row.id,
     printerId: row.printer_id,
@@ -137,7 +138,7 @@ export class PrinterService {
         principal.userId,
       ],
     );
-    return mapPrinter(res.rows[0]);
+    return mapPrinter(res.rows[0]!);
   }
 
   public async submitPrintJob(
@@ -160,7 +161,7 @@ export class PrinterService {
     if (printerRes.rows.length === 0) {
       throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Configured printer not found in warehouse.' });
     }
-    const printer = mapPrinter(printerRes.rows[0]);
+    const printer = mapPrinter(printerRes.rows[0]!);
     if (printer.status !== 'active') {
       throw new AppError({ statusCode: 400, code: 'VALIDATION_ERROR', message: `Printer '${printer.printerName}' is ${printer.status}.` });
     }
@@ -211,7 +212,7 @@ export class PrinterService {
          RETURNING *`,
         [jobId, result.status, result.errorMessage ?? null],
       );
-      return mapJob(res.rows[0]);
+      return mapJob(res.rows[0]!);
     }
 
     if (printer.connectionMethod === 'cups') {
@@ -223,7 +224,7 @@ export class PrinterService {
          RETURNING *`,
         [jobId],
       );
-      return mapJob(res.rows[0]);
+      return mapJob(res.rows[0]!);
     }
 
     // browser / zpl_download artifact ready
@@ -235,7 +236,7 @@ export class PrinterService {
        RETURNING *`,
       [jobId],
     );
-    return mapJob(res.rows[0]);
+    return mapJob(res.rows[0]!);
   }
 
   public async listPrintJobs(principal: RequestPrincipal, warehouseId?: string): Promise<LabelPrintJobRecord[]> {
@@ -265,6 +266,6 @@ export class PrinterService {
     if (printerRes.rows.length === 0) {
       throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Printer no longer exists.' });
     }
-    return this.executePrintJob(jobId, mapPrinter(printerRes.rows[0]), job.payload ?? '');
+    return this.executePrintJob(jobId, mapPrinter(printerRes.rows[0]!), job.payload ?? '');
   }
 }

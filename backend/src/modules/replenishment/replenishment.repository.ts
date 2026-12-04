@@ -1,4 +1,4 @@
-import type { DbPool } from '../../db/connection.js';
+import type { DbPool, SqlQueryable } from '../../db/connection.js';
 import type {
   ReplenishmentPolicy,
   ReplenishmentPolicyType,
@@ -246,14 +246,30 @@ export class ReplenishmentRepository {
   }
 
   public async findRecommendationById(
-    pool: DbPool,
+    db: SqlQueryable,
     id: string,
   ): Promise<ReplenishmentRecommendation | null> {
-    const res = await pool.query<RecommendationRow>(
+    const res = await db.query<RecommendationRow>(
       `${RECOMMENDATION_SELECT} WHERE r.id = $1`,
       [id],
     );
     return res.rows[0] ? mapRecommendation(res.rows[0]) : null;
+  }
+
+  public async findRecommendationByIdForUpdate(
+    db: SqlQueryable,
+    id: string,
+  ): Promise<{ rec: ReplenishmentRecommendation; idempotencyKey: string | null } | null> {
+    const lockRes = await db.query<{ id: string; idempotency_key: string | null }>(
+      `SELECT id, idempotency_key FROM replenishment_recommendations WHERE id = $1 FOR UPDATE`,
+      [id],
+    );
+    if (!lockRes.rows[0]) {
+      return null;
+    }
+    const rec = await this.findRecommendationById(db, id);
+    if (!rec) return null;
+    return { rec, idempotencyKey: lockRes.rows[0].idempotency_key };
   }
 
   public async getSummary(pool: DbPool, warehouseId: string): Promise<ReplenishmentSummary> {

@@ -232,8 +232,9 @@ export class WaveRepository {
        JOIN locations l ON l.id = ptl.location_id
        JOIN products p ON p.id = ptl.product_id
        WHERE pwo.wave_id = $1
-         AND pt.status <> 'cancelled'
-         AND ptl.status <> 'cancelled'
+         AND pwo.is_active = true
+         AND pt.status NOT IN ('cancelled', 'short_closed')
+         AND ptl.status NOT IN ('cancelled', 'short_closed')
        ORDER BY l.location_code ASC, p.sku_code ASC, oo.order_number ASC`,
       [waveId],
     );

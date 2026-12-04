@@ -97,7 +97,7 @@ function setupFetchMock() {
     const method = init?.method ?? 'GET';
 
     if (url.includes('/api/v1/labels/summary')) {
-      return jsonResponse(mockSummary) as any;
+      return jsonResponse(mockSummary) as unknown as Response;
     }
 
     if (url.includes('/api/v1/labels/templates')) {
@@ -109,9 +109,9 @@ function setupFetchMock() {
           version: 1,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
-        }) as any;
+        }) as unknown as Response;
       }
-      return jsonResponse(mockTemplates) as any;
+      return jsonResponse(mockTemplates) as unknown as Response;
     }
 
     if (url.includes('/api/v1/labels/history')) {
@@ -125,7 +125,7 @@ function setupFetchMock() {
           hasNextPage: false,
           hasPreviousPage: false,
         },
-      }) as any;
+      }) as unknown as Response;
     }
 
     if (url.includes('/api/v1/labels/preview')) {
@@ -144,16 +144,16 @@ function setupFetchMock() {
         format: 'svg',
         copies: 1,
         metadata: { zone: 'Z-01' },
-      }) as any;
+      }) as unknown as Response;
     }
 
     if (url.includes('/api/v1/warehouses')) {
       return jsonResponse([
         { id: WH_ID, code: 'WH-01', name: 'Main Facility', status: 'active' },
-      ]) as any;
+      ]) as unknown as Response;
     }
 
-    return jsonResponse({}) as any;
+    return jsonResponse({}) as unknown as Response;
   });
 }
 
@@ -197,9 +197,10 @@ describe('WMS-LABEL01: LabelsWorkspacePage Frontend Component Tests', () => {
 
     await screen.findByText('Labels & Printing Management');
 
-    // Find input for entity reference
-    const entityInput = screen.getByPlaceholderText(/e\.g\. A01-01-01/i);
-    fireEvent.change(entityInput, { target: { value: 'A01-01-01' } });
+    // Switch to package entity type (text input) and enter reference
+    fireEvent.change(screen.getByLabelText(/Entity Type/i), { target: { value: 'package' } });
+    const entityInput = screen.getByPlaceholderText(/e\.g\. PKG-20261130-01/i);
+    fireEvent.change(entityInput, { target: { value: 'PKG-20261130-01' } });
 
     const previewBtn = screen.getByRole('button', { name: /Preview Label/i });
     fireEvent.click(previewBtn);

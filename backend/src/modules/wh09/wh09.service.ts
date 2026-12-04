@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { Wh10Service } from '../wh10/wh10.service.js';
 import type {
   AssignPickTaskInput,
   CancelPickTaskInput,
@@ -20,7 +21,7 @@ import {
   WH09_MANAGE_ROLES,
   WH09_READ_ROLES,
 } from '@ops/contracts';
-import { withTransaction, type DbPool } from '../../db/connection.js';
+import { withTransaction, type DbPool, type SqlQueryable } from '../../db/connection.js';
 import type { RequestPrincipal } from '../../middleware/auth.js';
 import { AppError } from '../../utils/errors.js';
 import type { AuditActorContext } from '../wh01/wh01.service.js';
@@ -417,10 +418,11 @@ export class Wh09Service {
     taskId: string,
     input: PickTaskVersionInput,
     actor: AuditActorContext,
+    externalTx?: SqlQueryable,
   ): Promise<PickTask> {
     assertHasRole(principal, WH09_EXECUTE_ROLES);
 
-    return withTransaction(this.pool, async (tx) => {
+    const runInTx = async (tx: SqlQueryable) => {
       const task = await this.repo.lockTaskById(tx, taskId);
       if (!task) {
         throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Pick task not found.' });
@@ -468,7 +470,8 @@ export class Wh09Service {
       const full = (await this.repo.findTaskById(tx, taskId))!;
       const lines = await this.repo.listTaskLinesOrdered(tx, taskId);
       return mapTask(full, lines);
-    });
+    };
+    return externalTx ? runInTx(externalTx) : withTransaction(this.pool, runInTx);
   }
 
   async startPickTask(
@@ -476,10 +479,11 @@ export class Wh09Service {
     taskId: string,
     input: PickTaskVersionInput,
     actor: AuditActorContext,
+    externalTx?: SqlQueryable,
   ): Promise<PickTask> {
     assertHasRole(principal, WH09_EXECUTE_ROLES);
 
-    return withTransaction(this.pool, async (tx) => {
+    const runInTx = async (tx: SqlQueryable) => {
       const task = await this.repo.lockTaskById(tx, taskId);
       if (!task) {
         throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Pick task not found.' });
@@ -535,7 +539,8 @@ export class Wh09Service {
       const full = (await this.repo.findTaskById(tx, taskId))!;
       const lines = await this.repo.listTaskLinesOrdered(tx, taskId);
       return mapTask(full, lines);
-    });
+    };
+    return externalTx ? runInTx(externalTx) : withTransaction(this.pool, runInTx);
   }
 
   async confirmPick(
@@ -543,6 +548,7 @@ export class Wh09Service {
     taskId: string,
     input: ConfirmPickInput,
     actor: AuditActorContext,
+    externalTx?: SqlQueryable,
   ): Promise<{ execution: PickExecution; task: PickTask }> {
     assertHasRole(principal, WH09_EXECUTE_ROLES);
 
@@ -556,7 +562,7 @@ export class Wh09Service {
       serialNumber: input.serialNumber ?? null,
     });
 
-    return withTransaction(this.pool, async (tx) => {
+    const runInTx = async (tx: SqlQueryable) => {
       const task = await this.repo.lockTaskById(tx, taskId);
       if (!task) {
         throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Pick task not found.' });
@@ -814,7 +820,29 @@ export class Wh09Service {
       const fullTask = (await this.repo.findTaskById(tx, taskId))!;
       const lines = await this.repo.listTaskLinesOrdered(tx, taskId);
       return { execution: mapExecution(execRow, false), task: mapTask(fullTask, lines) };
-    });
+    };
+
+    const result = externalTx ? await runInTx(externalTx) : await withTransaction(this.pool, runInTx);
+
+    if (!externalTx && ['completed', 'short_closed'].includes(result.task.status)) {
+      try {
+        const wh10Service = new Wh10Service(this.pool);
+        const autoPrincipal: RequestPrincipal = {
+          ...principal,
+          roles: ['warehouse_admin'],
+          hasGlobalWarehouseAccess: true,
+        };
+        await wh10Service.materializePackTask(
+          autoPrincipal,
+          { orderId: result.task.orderId },
+          actor,
+        );
+      } catch {
+        // Best-effort auto-materialization (e.g. multi-zone segments still open)
+      }
+    }
+
+    return result;
   }
 
   async reportPickException(

@@ -309,4 +309,92 @@ describePg('Task #48 (Backlog 09 · R05/DM-08): Order Promise & Release Optimiza
     expect(crossWh.statusCode).toBe(403);
     hasGlobalAccess = true;
   });
+
+  it('P9-04: enforces client shelf-life rules at both WH-08 allocation and orderPromise release', async () => {
+    const p904ProdRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/products',
+      payload: {
+        clientId,
+        skuCode: `P904-SKU-${Date.now()}`,
+        name: 'P9-04 Expiry Product',
+        baseUom: 'unit',
+        status: 'active',
+        trackExpiry: true,
+      },
+    });
+    expect(p904ProdRes.statusCode).toBe(201);
+    const p904ProdId = p904ProdRes.json().data.id as string;
+
+    const expIn10Days = new Date(Date.now() + 10 * 86400_000).toISOString().slice(0, 10);
+    const balId = randomUUID();
+    await pool.query(
+      `INSERT INTO inventory_balances (
+         id, warehouse_id, client_id, product_id, location_id, base_uom, stock_state, expiry_date, on_hand_qty_base, reserved_qty_base
+       ) VALUES ($1, $2, $3, $4, $5, 'unit', 'available', $6, 10, 0)`,
+      [balId, whId, clientId, p904ProdId, locId, expIn10Days],
+    );
+
+    // Client shelf-life rule requires 30 days remaining for this product
+    const ruleRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/order-promise/shelf-life-rules',
+      payload: { warehouseId: whId, clientId, productId: p904ProdId, minRemainingShelfLifeDays: 30 },
+    });
+    expect(ruleRes.statusCode).toBe(201);
+
+    // Create & confirm order for 4 units
+    const ordRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      payload: {
+        warehouseId: whId,
+        clientId,
+        orderReference: `ORD-P904-${Date.now()}`,
+        allowPartialAllocation: false,
+        lines: [{ productId: p904ProdId, orderedQty: 4 }],
+      },
+    });
+    expect(ordRes.statusCode).toBe(201);
+    const ord = ordRes.json().data.order;
+    const ordLineId = ordRes.json().data.lines[0].id as string;
+
+    const conf = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${ord.id}/confirm`,
+      payload: { version: ord.version },
+    });
+    expect(conf.statusCode).toBe(200);
+
+    // Allocation must NOT allocate 10-day stock when client rule requires 30 days
+    const alloc = await app.inject({
+      method: 'POST',
+      url: `/api/v1/orders/${ord.id}/allocate`,
+      payload: { version: conf.json().data.version },
+    });
+    expect(alloc.statusCode).toBe(200);
+    expect(alloc.json().data.order.status).toBe('backordered');
+
+    // Even if a pre-existing allocation had 10-day stock, orderPromise release must block it!
+    await pool.query(
+      `INSERT INTO order_allocations (
+         id, order_id, order_line_id, warehouse_id, client_id, product_id, location_id, balance_id, expiry_date, allocated_base_qty, status, allocated_by
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 4, 'reserved', $10)`,
+      [randomUUID(), ord.id, ordLineId, whId, clientId, p904ProdId, locId, balId, expIn10Days, userId],
+    );
+    await pool.query(
+      `UPDATE outbound_order_lines SET allocated_base_qty = 4, line_status = 'allocated' WHERE id = $1`,
+      [ordLineId],
+    );
+    await pool.query(`UPDATE outbound_orders SET status = 'allocated' WHERE id = $1`, [ord.id]);
+
+    const relBlocked = await app.inject({
+      method: 'POST',
+      url: `/api/v1/order-promise/orders/${ord.id}/release`,
+      payload: {},
+    });
+    expect(relBlocked.statusCode).toBe(200);
+    expect(relBlocked.json().data.released).toBe(false);
+    expect(relBlocked.json().data.decision.decision).toBe('blocked_shelf_life');
+  });
 });

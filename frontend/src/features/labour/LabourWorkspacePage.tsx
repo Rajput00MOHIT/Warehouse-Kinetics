@@ -9,7 +9,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Shield,
   UserCheck,
   UserMinus,
   UserPlus,
@@ -1094,7 +1093,7 @@ export function LabourWorkspacePage() {
               ) : (
                 <>
                   <DataTable
-                    columns={scheduleColumns as ColumnDef<any>[]}
+                    columns={scheduleColumns}
                     rows={schedules}
                     getRowKey={(row) => row.id}
                   />
@@ -1169,7 +1168,7 @@ export function LabourWorkspacePage() {
                 />
               ) : (
                 <DataTable
-                  columns={rosterColumns as ColumnDef<any>[]}
+                  columns={rosterColumns}
                   rows={selectedShift.assignments}
                   getRowKey={(row) => row.id}
                 />
@@ -1226,7 +1225,7 @@ export function LabourWorkspacePage() {
               ) : (
                 <>
                   <DataTable
-                    columns={workforceColumns as ColumnDef<any>[]}
+                    columns={workforceColumns}
                     rows={workforce}
                     getRowKey={(row) => row.userId}
                   />
@@ -1266,7 +1265,7 @@ export function LabourWorkspacePage() {
                 />
               ) : (
                 <DataTable
-                  columns={activityColumns as ColumnDef<any>[]}
+                  columns={activityColumns}
                   rows={activities}
                   getRowKey={(row) => row.id}
                 />

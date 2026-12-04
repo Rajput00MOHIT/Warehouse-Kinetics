@@ -633,24 +633,30 @@ export class CarrierService {
       throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Active carrier account not found.' });
     }
 
-    if (acct.webhook_secret_ciphertext && acct.webhook_secret_iv && acct.webhook_secret_tag) {
-      const secret = decryptSecret(
-        {
-          ciphertextB64: acct.webhook_secret_ciphertext,
-          ivB64: acct.webhook_secret_iv,
-          authTagB64: acct.webhook_secret_tag,
-        },
-        this.secretKey,
-      );
-      if (!params.signatureHeader) {
-        throw new AppError({ statusCode: 401, code: 'AUTHENTICATION_REQUIRED', message: 'Missing webhook signature.' });
-      }
-      const expected = createHmac('sha256', secret).update(params.rawBody).digest('hex');
-      const a = Buffer.from(params.signatureHeader, 'utf8');
-      const b = Buffer.from(expected, 'utf8');
-      if (a.length !== b.length || !timingSafeEqual(a, b)) {
-        throw new AppError({ statusCode: 401, code: 'AUTHENTICATION_REQUIRED', message: 'Invalid webhook signature.' });
-      }
+    if (!acct.webhook_secret_ciphertext || !acct.webhook_secret_iv || !acct.webhook_secret_tag) {
+      throw new AppError({
+        statusCode: 401,
+        code: 'AUTHENTICATION_REQUIRED',
+        message: 'Carrier account does not have a webhook secret configured.',
+      });
+    }
+
+    const secret = decryptSecret(
+      {
+        ciphertextB64: acct.webhook_secret_ciphertext,
+        ivB64: acct.webhook_secret_iv,
+        authTagB64: acct.webhook_secret_tag,
+      },
+      this.secretKey,
+    );
+    if (!params.signatureHeader) {
+      throw new AppError({ statusCode: 401, code: 'AUTHENTICATION_REQUIRED', message: 'Missing webhook signature.' });
+    }
+    const expected = createHmac('sha256', secret).update(params.rawBody).digest('hex');
+    const a = Buffer.from(params.signatureHeader.trim(), 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      throw new AppError({ statusCode: 401, code: 'AUTHENTICATION_REQUIRED', message: 'Invalid webhook signature.' });
     }
 
     const awb = String(params.payload.awb ?? params.payload.awb_code ?? '');
@@ -659,7 +665,7 @@ export class CarrierService {
     }
 
     const booking = await this.repo.findBookingByAwb(pool, awb);
-    if (!booking) {
+    if (!booking || booking.carrier_account_id !== acct.id || booking.warehouse_id !== acct.warehouse_id) {
       throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: `No carrier booking found for AWB ${awb}.` });
     }
 

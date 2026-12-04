@@ -15,7 +15,8 @@ import {
   type AuthUser,
   type Role,
 } from '@ops/contracts';
-import { ApiClientError, setCsrfToken, setUnauthorizedHandler } from '../services/apiClient.js';
+import { ApiClientError, setBearerToken, setCsrfToken, setUnauthorizedHandler } from '../services/apiClient.js';
+import { clearOfflineMutations, setOfflineQueueUser } from '../services/offlineQueue.js';
 import {
   fetchCurrentSession,
   loginWithCredentials,
@@ -56,11 +57,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setErrorMessage(null);
     try {
       const session = await fetchCurrentSession();
+      setOfflineQueueUser(session.user.id);
       setUser(session.user);
       setStatus('authenticated');
     } catch (err: unknown) {
       setUser(null);
       setCsrfToken(null);
+      setBearerToken(null);
+      setOfflineQueueUser(null);
       if (err instanceof ApiClientError && err.status === 401) {
         setStatus('unauthenticated');
       } else {
@@ -82,6 +86,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUnauthorizedHandler(() => {
       setUser(null);
       setCsrfToken(null);
+      setBearerToken(null);
+      setOfflineQueueUser(null);
       setStatus('expired');
     });
     return () => setUnauthorizedHandler(null);
@@ -90,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (email: string, password: string) => {
     setErrorMessage(null);
     const session = await loginWithCredentials({ email, password });
+    setOfflineQueueUser(session.user.id);
     setUser(session.user);
     setStatus('authenticated');
   }, []);
@@ -98,8 +105,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await logoutSession();
     } finally {
-      setUser(null);
+      clearOfflineMutations();
+      setOfflineQueueUser(null);
+      setBearerToken(null);
       setCsrfToken(null);
+      setUser(null);
       setStatus('unauthenticated');
     }
   }, []);
