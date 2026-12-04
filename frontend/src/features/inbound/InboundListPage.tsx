@@ -11,7 +11,6 @@ import {
   type InboundReferenceType,
   type InboundStatus,
   type Location,
-  type Warehouse,
 } from '@ops/contracts';
 import {
   Alert,
@@ -31,9 +30,10 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouseFilter } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listLocations, listWarehouses } from '../../services/wh01Client.js';
+import { listLocations } from '../../services/wh01Client.js';
 import { listClients } from '../../services/wh02Client.js';
 import {
   cancelInbound,
@@ -57,14 +57,14 @@ export function InboundListPage() {
   const canBlind = hasAnyRole(WH04_BLIND_ROLES);
 
   const [items, setItems] = useState<InboundOrder[]>([]);
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const { warehouses: allWarehouses, warehouseFilter, setWarehouseFilter } = useSyncedWarehouseFilter();
+  const warehouses = allWarehouses.filter((w) => canAccessWarehouse(w.id));
   const [clients, setClients] = useState<Client[]>([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
 
   const [search, setSearch] = useState('');
-  const [warehouseFilter, setWarehouseFilter] = useState('');
   const [clientFilter, setClientFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
 
@@ -101,21 +101,20 @@ export function InboundListPage() {
 
   const loadReferenceData = useCallback(async () => {
     try {
-      const [whRes, clRes] = await Promise.all([
-        listWarehouses({ pageSize: 100, status: 'active' }),
-        listClients({ pageSize: 100 }),
-      ]);
-      const accessible = whRes.items.filter((w) => canAccessWarehouse(w.id));
-      setWarehouses(accessible);
+      const clRes = await listClients({ pageSize: 100 });
       setClients(clRes.items);
-      if (!formWarehouseId && accessible[0]) setFormWarehouseId(accessible[0].id);
-      if (!blindWarehouseId && accessible[0]) setBlindWarehouseId(accessible[0].id);
       if (!formClientId && clRes.items[0]) setFormClientId(clRes.items[0].id);
       if (!blindClientId && clRes.items[0]) setBlindClientId(clRes.items[0].id);
     } catch {
       // Non-fatal for table; listInboundOrders surfaces primary error
     }
-  }, [canAccessWarehouse, formWarehouseId, blindWarehouseId, formClientId, blindClientId]);
+  }, [formClientId, blindClientId]);
+
+  useEffect(() => {
+    const defaultWh = warehouseFilter || warehouses[0]?.id || '';
+    if (defaultWh && !formWarehouseId) setFormWarehouseId(defaultWh);
+    if (defaultWh && !blindWarehouseId) setBlindWarehouseId(defaultWh);
+  }, [warehouseFilter, warehouses, formWarehouseId, blindWarehouseId]);
 
   const loadInboundOrders = useCallback(async () => {
     setLoading(true);

@@ -6,7 +6,6 @@ import {
   type CrossDockStatus,
   type CrossDockSummary,
   type Location,
-  type Warehouse,
 } from '@ops/contracts';
 import {
   Alert,
@@ -25,9 +24,10 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouse } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listLocations, listWarehouses } from '../../services/wh01Client.js';
+import { listLocations } from '../../services/wh01Client.js';
 import { listInboundOrders } from '../../services/wh04Client.js';
 import {
   cancelCrossDockPlan,
@@ -63,10 +63,9 @@ const ELIGIBILITY_TONE: Record<
 
 export function CrossDockWorkspacePage() {
   const { user } = useAuth();
+  const { warehouses, selectedWarehouseId, setSelectedWarehouseId } = useSyncedWarehouse();
   const { pushToast } = useToast();
 
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [selectedWarehouseId, setSelectedWarehouseId] = useState('');
   const [locations, setLocations] = useState<Location[]>([]);
   const [inboundOrders, setInboundOrders] = useState<
     Array<{ id: string; orderNumber?: string; asnNumber?: string; status: string }>
@@ -98,27 +97,6 @@ export function CrossDockWorkspacePage() {
 
   const roles = user?.roles ?? [];
   const canExecute = WH07_EXECUTE_ROLES.some((role) => roles.includes(role));
-
-  useEffect(() => {
-    let active = true;
-    listWarehouses({ page: 1, pageSize: 100 })
-      .then((res) => {
-        if (!active) return;
-        setWarehouses(res.items);
-        const firstWarehouse = res.items[0];
-        if (firstWarehouse && !selectedWarehouseId) {
-          setSelectedWarehouseId(firstWarehouse.id);
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'Failed to load warehouses.');
-        setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [selectedWarehouseId]);
 
   const loadWorkspace = useCallback(async () => {
     if (!selectedWarehouseId) return;

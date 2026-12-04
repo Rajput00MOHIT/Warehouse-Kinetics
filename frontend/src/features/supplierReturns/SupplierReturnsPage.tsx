@@ -6,7 +6,6 @@ import {
   type Location,
   type Product,
   type SupplierReturnOrder,
-  type Warehouse,
 } from '@ops/contracts';
 import {
   Button,
@@ -23,9 +22,10 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouse } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listLocations, listWarehouses } from '../../services/wh01Client.js';
+import { listLocations } from '../../services/wh01Client.js';
 import { listClients } from '../../services/wh02Client.js';
 import { listProducts } from '../../services/wh03Client.js';
 import {
@@ -39,10 +39,9 @@ import {
 
 export function SupplierReturnsPage() {
   const { user } = useAuth();
+  const { warehouses, selectedWarehouseId, setSelectedWarehouseId } = useSyncedWarehouse();
   const { pushToast } = useToast();
 
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [selectedWarehouseId, setSelectedWarehouseId] = useState('');
   const [returns, setReturns] = useState<SupplierReturnOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -79,23 +78,6 @@ export function SupplierReturnsPage() {
       setLoading(false);
     }
   }, [selectedWarehouseId]);
-
-  useEffect(() => {
-    void (async () => {
-      try {
-        const whPage = await listWarehouses({ page: 1, pageSize: 100 });
-        setWarehouses(whPage.items);
-        if (whPage.items[0]) {
-          setSelectedWarehouseId(whPage.items[0].id);
-        } else {
-          setLoading(false);
-        }
-      } catch {
-        setError('Failed to load warehouses.');
-        setLoading(false);
-      }
-    })();
-  }, []);
 
   useEffect(() => {
     if (selectedWarehouseId) void loadData();

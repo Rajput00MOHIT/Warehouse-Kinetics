@@ -408,7 +408,15 @@ export const PortalAddRmaEvidenceSchema = z.object({
   clientId: UuidSchema.optional(),
   evidenceType: PortalRmaEvidenceTypeSchema.default('photo'),
   fileName: z.string().trim().min(1).max(255),
-  fileUrl: z.string().trim().min(1).max(2048),
+  fileUrl: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2048)
+    .refine(
+      (v) => /^https?:\/\//i.test(v) || v.startsWith('/api/'),
+      'fileUrl must use http(s):// or a relative /api/ path.',
+    ),
   mimeType: z.enum([
     'image/jpeg',
     'image/png',

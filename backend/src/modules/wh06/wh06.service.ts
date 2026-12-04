@@ -463,17 +463,48 @@ export class Wh06Service {
     assertWarehouseScope(principal, input.warehouseId);
     const pool = this.requirePool();
 
-    return withTransaction(pool, async (tx) => {
-      if (input.idempotencyKey) {
-        const existing = await this.opsRepo.findTransferByIdempotency(
-          tx,
-          input.warehouseId,
-          input.idempotencyKey,
-        );
-        if (existing) {
-          return { ...existing, idempotentReplay: true };
-        }
+    const assertTransferMatchesInput = (
+      existing: NonNullable<Awaited<ReturnType<Wh06OperationsRepository['findTransferByIdempotency']>>>,
+    ) => {
+      const same =
+        existing.clientId === input.clientId &&
+        existing.productId === input.productId &&
+        existing.locationId === input.locationId &&
+        existing.fromState === input.fromState &&
+        existing.toState === input.toState &&
+        Number(existing.qtyBase) === Number(input.qtyBase) &&
+        (existing.batchNumber ?? null) === (input.batchNumber ?? null) &&
+        (existing.serialNumber ?? null) === (input.serialNumber ?? null);
+      if (!same) {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: 'Idempotency key already used with a different state transition payload.',
+        });
       }
+      return {
+        transferGroupId: existing.transferGroupId,
+        outLedgerEntryId: existing.outLedgerEntryId,
+        inLedgerEntryId: existing.inLedgerEntryId,
+        fromState: existing.fromState,
+        toState: existing.toState,
+        qtyBase: existing.qtyBase,
+        idempotentReplay: true,
+      };
+    };
+
+    try {
+      return await withTransaction(pool, async (tx) => {
+        if (input.idempotencyKey) {
+          const existing = await this.opsRepo.findTransferByIdempotency(
+            tx,
+            input.warehouseId,
+            input.idempotencyKey,
+          );
+          if (existing) {
+            return assertTransferMatchesInput(existing);
+          }
+        }
 
       const ctx = await this.opsRepo.getContext(
         tx,
@@ -575,7 +606,20 @@ export class Wh06Service {
         qtyBase: input.qtyBase,
         idempotentReplay: false,
       };
-    });
+      });
+    } catch (err) {
+      if ((err as { code?: string })?.code === '23505' && input.idempotencyKey) {
+        const existing = await this.opsRepo.findTransferByIdempotency(
+          pool,
+          input.warehouseId,
+          input.idempotencyKey,
+        );
+        if (existing) {
+          return assertTransferMatchesInput(existing);
+        }
+      }
+      throw err;
+    }
   }
 
   async listAdjustments(
@@ -610,11 +654,33 @@ export class Wh06Service {
     assertWarehouseScope(principal, input.warehouseId);
     const pool = this.requirePool();
 
-    return withTransaction(pool, async (tx) => {
-      if (input.idempotencyKey) {
-        const existing = await this.opsRepo.findAdjustmentByIdempotency(tx, input.warehouseId, input.idempotencyKey);
-        if (existing) return existing;
+    const assertAdjustmentMatchesInput = (existing: InventoryAdjustment): InventoryAdjustment => {
+      const same =
+        existing.clientId === input.clientId &&
+        existing.productId === input.productId &&
+        existing.locationId === input.locationId &&
+        existing.stockState === input.stockState &&
+        existing.direction === input.direction &&
+        Number(existing.qtyBase) === Number(input.qtyBase) &&
+        (existing.batchNumber ?? null) === (input.batchNumber ?? null) &&
+        (existing.serialNumber ?? null) === (input.serialNumber ?? null) &&
+        existing.reasonCode === input.reasonCode;
+      if (!same) {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: 'Idempotency key already used with a different adjustment payload.',
+        });
       }
+      return existing;
+    };
+
+    try {
+      return await withTransaction(pool, async (tx) => {
+        if (input.idempotencyKey) {
+          const existing = await this.opsRepo.findAdjustmentByIdempotency(tx, input.warehouseId, input.idempotencyKey);
+          if (existing) return assertAdjustmentMatchesInput(existing);
+        }
 
       const ctx = await this.opsRepo.getContext(tx, input.warehouseId, input.clientId, input.productId, input.locationId);
       if (!ctx) {
@@ -654,7 +720,14 @@ export class Wh06Service {
       });
 
       return created;
-    });
+      });
+    } catch (err) {
+      if ((err as { code?: string })?.code === '23505' && input.idempotencyKey) {
+        const existing = await this.opsRepo.findAdjustmentByIdempotency(pool, input.warehouseId, input.idempotencyKey);
+        if (existing) return assertAdjustmentMatchesInput(existing);
+      }
+      throw err;
+    }
   }
 
   async approveAdjustment(
@@ -975,6 +1048,24 @@ export class Wh06Service {
       if (!line) throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Cycle count line not found.' });
       if (line.lineStatus !== 'pending' && line.lineStatus !== 'recount_requested') {
         throw new AppError({ statusCode: 409, code: 'CONFLICT', message: `Line already in ${line.lineStatus} status.` });
+      }
+
+      const ctx = await this.opsRepo.getContext(tx, line.warehouseId, line.clientId, line.productId, line.locationId);
+      if (ctx) {
+        if (ctx.base_uom === 'unit' && !Number.isInteger(input.countedQtyBase)) {
+          throw new AppError({
+            statusCode: 422,
+            code: 'VALIDATION_ERROR',
+            message: 'Base UOM "unit" requires integer quantities.',
+          });
+        }
+        if (ctx.track_serial && input.countedQtyBase > 1) {
+          throw new AppError({
+            statusCode: 422,
+            code: 'VALIDATION_ERROR',
+            message: 'Serial-tracked product cannot have countedQtyBase > 1.',
+          });
+        }
       }
 
       const isRecount = line.lineStatus === 'recount_requested';

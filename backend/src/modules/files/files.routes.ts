@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import multipart from '@fastify/multipart';
 import { UuidSchema } from '@ops/contracts';
 import type { DbPool } from '../../db/connection.js';
-import { requireAuthentication } from '../../middleware/auth.js';
+import { requireAuthentication, requireRole } from '../../middleware/auth.js';
 import { AppError } from '../../utils/errors.js';
 import {
   ALLOWED_MIME_TYPES,
@@ -104,7 +104,18 @@ export function registerFileRoutes(app: FastifyInstance, pool: DbPool | null): v
 
   app.delete(
     '/api/v1/files/:fileId',
-    { preHandler: requireAuthentication },
+    {
+      preHandler: requireRole([
+        'warehouse_owner',
+        'warehouse_admin',
+        'warehouse_manager',
+        'operations_supervisor',
+        'inventory_controller',
+        'finance_manager',
+        'receiving_operator',
+        'picking_operator',
+      ]),
+    },
     async (request) => {
       const { fileId } = request.params as { fileId: string };
       const parsedId = UuidSchema.parse(fileId);

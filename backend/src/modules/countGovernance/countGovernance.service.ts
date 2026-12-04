@@ -485,7 +485,7 @@ export class CountGovernanceService {
       sessionId: r.session_id,
       cycleCountLineId: r.cycle_count_line_id,
       counterOneId: r.counter_one_id,
-      counterOneQtyBase: Number(r.counter_one_qty_base),
+      counterOneQtyBase: r.status === 'awaiting_second_count' ? null : Number(r.counter_one_qty_base),
       counterTwoId: r.counter_two_id,
       counterTwoQtyBase: r.counter_two_qty_base !== null ? Number(r.counter_two_qty_base) : null,
       discrepancyDetected: r.discrepancy_detected,

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type {
   InboundLine,
   InboundOrder,
@@ -344,10 +344,9 @@ function mapReceiptDiscrepancy(row: ReceiptDiscrepancyRow): ReceiptDiscrepancy {
 
 // ─────────────────────────── Sequence generator ───────────────────────────
 
-async function generateSequenceNumber(db: SqlQueryable, prefix: string): Promise<string> {
-  // Use date + random 4-digit for sequence (simple, deterministic per day)
+async function generateSequenceNumber(_db: SqlQueryable, prefix: string): Promise<string> {
   const today = new Date().toISOString().substring(0, 10).replace(/-/g, '');
-  const seq = Math.floor(1000 + Math.random() * 9000);
+  const seq = randomBytes(4).toString('hex').toUpperCase();
   return `${prefix}-${today}-${seq}`;
 }
 
@@ -393,6 +392,14 @@ export class Wh04Repository {
       ],
     );
     return mapInboundOrder(result.rows[0]!);
+  }
+
+  async lockInboundOrderForUpdate(db: SqlQueryable, id: string): Promise<InboundOrder | null> {
+    const res = await db.query<InboundOrderRow>(
+      `SELECT * FROM inbound_orders WHERE id = $1 FOR UPDATE`,
+      [id],
+    );
+    return res.rows[0] ? mapInboundOrder(res.rows[0]) : null;
   }
 
   async getInboundOrderById(

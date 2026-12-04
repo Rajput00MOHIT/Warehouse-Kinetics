@@ -12,10 +12,13 @@ export interface OidcConfig {
 export interface VerifiedOidcClaims {
   sub: string;
   email: string;
+  email_verified?: boolean | string;
   nonce?: string;
   iss: string;
   aud: string | string[];
   exp: number;
+  nbf?: number;
+  iat?: number;
 }
 
 interface JwkWithKid extends JsonWebKey {
@@ -90,11 +93,21 @@ export class OidcVerificationService {
       throw new AppError({ statusCode: 401, code: 'AUTHENTICATION_REQUIRED', message: 'Malformed OIDC ID token.' });
     }
     const [headerB64, payloadB64, sigB64] = parts as [string, string, string];
-    const header = JSON.parse(base64UrlDecode(headerB64).toString('utf8')) as {
-      alg?: string;
-      kid?: string;
-    };
-    const claims = JSON.parse(base64UrlDecode(payloadB64).toString('utf8')) as VerifiedOidcClaims;
+    let header: { alg?: string; kid?: string };
+    let claims: VerifiedOidcClaims;
+    try {
+      header = JSON.parse(base64UrlDecode(headerB64).toString('utf8')) as {
+        alg?: string;
+        kid?: string;
+      };
+      claims = JSON.parse(base64UrlDecode(payloadB64).toString('utf8')) as VerifiedOidcClaims;
+    } catch {
+      throw new AppError({
+        statusCode: 401,
+        code: 'AUTHENTICATION_REQUIRED',
+        message: 'Malformed OIDC ID token.',
+      });
+    }
 
     if (header.alg !== 'RS256') {
       throw new AppError({
@@ -133,11 +146,33 @@ export class OidcVerificationService {
     }
 
     const nowSec = Math.floor(Date.now() / 1000);
+    const CLOCK_SKEW_SEC = 300;
     if (!claims.exp || claims.exp <= nowSec) {
       throw new AppError({
         statusCode: 401,
         code: 'AUTHENTICATION_REQUIRED',
         message: 'OIDC ID token has expired.',
+      });
+    }
+    if (typeof claims.nbf === 'number' && claims.nbf > nowSec + CLOCK_SKEW_SEC) {
+      throw new AppError({
+        statusCode: 401,
+        code: 'AUTHENTICATION_REQUIRED',
+        message: 'OIDC ID token is not yet valid.',
+      });
+    }
+    if (typeof claims.iat === 'number' && claims.iat > nowSec + CLOCK_SKEW_SEC) {
+      throw new AppError({
+        statusCode: 401,
+        code: 'AUTHENTICATION_REQUIRED',
+        message: 'OIDC ID token issued-at is in the future.',
+      });
+    }
+    if (claims.email_verified === false || (claims.email_verified as unknown) === 'false') {
+      throw new AppError({
+        statusCode: 401,
+        code: 'AUTHENTICATION_REQUIRED',
+        message: 'OIDC token email is not verified.',
       });
     }
     if (claims.iss !== config.issuer) {

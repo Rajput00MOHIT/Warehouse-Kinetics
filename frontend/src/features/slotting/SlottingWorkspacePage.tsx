@@ -9,7 +9,6 @@ import {
   type SlottingRecommendation,
   type SlottingRecommendationStatus,
   type SlottingSummary,
-  type Warehouse,
 } from '@ops/contracts';
 import {
   Alert,
@@ -29,9 +28,9 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouseFilter } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listWarehouses } from '../../services/wh01Client.js';
 import {
   approveSlottingRecommendation,
   executeSlottingRecommendation,
@@ -69,8 +68,7 @@ export function SlottingWorkspacePage() {
   const canExecute = WH07_EXECUTE_ROLES.some((r) => roles.includes(r));
 
   const [activeTab, setActiveTab] = useState<'recommendations' | 'runs'>('recommendations');
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [warehouseFilter, setWarehouseFilter] = useState('');
+  const { warehouses, warehouseFilter, setWarehouseFilter } = useSyncedWarehouseFilter();
   const [statusFilter, setStatusFilter] = useState('');
   const [reasonFilter, setReasonFilter] = useState('');
   const [abcFilter, setAbcFilter] = useState('');
@@ -88,15 +86,6 @@ export function SlottingWorkspacePage() {
   const [selectedRec, setSelectedRec] = useState<SlottingRecommendation | null>(null);
   const [reviewNotes, setReviewNotes] = useState('');
   const [actionPending, setActionPending] = useState(false);
-
-  const loadWarehouses = useCallback(async () => {
-    try {
-      const res = await listWarehouses({ page: 1, pageSize: 100 });
-      setWarehouses(res.items);
-    } catch {
-      setWarehouses([]);
-    }
-  }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -125,10 +114,6 @@ export function SlottingWorkspacePage() {
       setLoading(false);
     }
   }, [warehouseFilter, page, statusFilter, reasonFilter, abcFilter, search]);
-
-  useEffect(() => {
-    void loadWarehouses();
-  }, [loadWarehouses]);
 
   useEffect(() => {
     void loadData();

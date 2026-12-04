@@ -12,7 +12,6 @@ import {
   type RmaRequest,
   type RmaReturnType,
   type RmaStatus,
-  type Warehouse,
 } from '@ops/contracts';
 import {
   Alert,
@@ -33,9 +32,9 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouseFilter } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listWarehouses } from '../../services/wh01Client.js';
 import { listClients } from '../../services/wh02Client.js';
 import { listProducts } from '../../services/wh03Client.js';
 import {
@@ -103,7 +102,7 @@ export function ReturnsWorkspacePage() {
   const canManage = hasAnyRole(WH12_MANAGE_ROLES);
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('rmas');
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const { warehouses, warehouseFilter, setWarehouseFilter } = useSyncedWarehouseFilter();
   const [clients, setClients] = useState<Client[]>([]);
 
   const [rmas, setRmas] = useState<RmaRequest[]>([]);
@@ -114,7 +113,6 @@ export function ReturnsWorkspacePage() {
   const [rmaError, setRmaError] = useState<string | null>(null);
   const [rmaForbidden, setRmaForbidden] = useState(false);
 
-  const [warehouseFilter, setWarehouseFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [returnTypeFilter, setReturnTypeFilter] = useState('');
   const [searchFilter, setSearchFilter] = useState('');
@@ -153,9 +151,6 @@ export function ReturnsWorkspacePage() {
   const [resolveError, setResolveError] = useState<string | null>(null);
 
   useEffect(() => {
-    void listWarehouses({ page: 1, pageSize: 100 })
-      .then((res) => setWarehouses(res.items ?? []))
-      .catch(() => setWarehouses([]));
     void listClients({ page: 1, pageSize: 100 })
       .then((res) => setClients(res.items ?? []))
       .catch(() => setClients([]));

@@ -397,6 +397,42 @@ export class WaveService {
         });
       }
 
+      // Idempotent replay check before any state mutation or distribution
+      const idemRes = await tx.query<{
+        wave_id: string | null;
+        location_id: string;
+        product_id: string;
+        batch_number: string | null;
+        picked_qty_base: string | number;
+      }>(
+        `SELECT pt.wave_id, pe.location_id, pe.product_id, pe.batch_number, pe.picked_qty_base
+         FROM pick_executions pe
+         JOIN pick_tasks pt ON pt.id = pe.task_id
+         WHERE pe.warehouse_id = $1
+           AND pe.idempotency_key LIKE $2`,
+        [row.warehouse_id, `${input.idempotencyKey}-l%`],
+      );
+      if (idemRes.rows.length > 0) {
+        const sumPicked =
+          Math.round(idemRes.rows.reduce((s, r) => s + Number(r.picked_qty_base), 0) * 10000) / 10000;
+        const allMatch =
+          idemRes.rows.every(
+            (r) =>
+              r.wave_id === waveId &&
+              r.location_id === input.locationId &&
+              r.product_id === input.productId &&
+              (r.batch_number ?? null) === (input.batchNumber ?? null),
+          ) && Math.abs(sumPicked - input.pickedQtyBase) < 0.0001;
+        if (!allMatch) {
+          throw new AppError({
+            statusCode: 409,
+            code: 'CONFLICT',
+            message: 'Idempotency key already used with a different batch pick payload.',
+          });
+        }
+        return;
+      }
+
       const lines = await this.repo.listConsolidatedLines(tx, waveId);
       const targetGroup = lines.find(
         (g) =>
@@ -529,6 +565,24 @@ export class WaveService {
           statusCode: 409,
           code: 'CONFLICT',
           message: `Cannot cancel wave in status '${row.status}'.`,
+        });
+      }
+
+      const activeTaskRes = await tx.query<{ id: string }>(
+        `SELECT pt.id
+         FROM pick_wave_orders pwo
+         JOIN pick_tasks pt ON pt.id = pwo.pick_task_id
+         WHERE pwo.wave_id = $1
+           AND pwo.is_active = true
+           AND pt.status IN ('in_progress', 'completed', 'short_closed')
+         LIMIT 1`,
+        [waveId],
+      );
+      if (activeTaskRes.rows.length > 0) {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: 'Cannot cancel wave while pick tasks are in progress or completed.',
         });
       }
 

@@ -302,8 +302,12 @@ export class CarrierService {
     }
     assertWarehouseScope(principal, shp.warehouse_id);
 
-    if (shp.status === 'cancelled') {
-      throw new AppError({ statusCode: 409, code: 'CONFLICT', message: 'Cannot book carrier for a cancelled shipment.' });
+    if (['dispatched', 'cancelled'].includes(shp.status)) {
+      throw new AppError({
+        statusCode: 409,
+        code: 'CONFLICT',
+        message: `Cannot book carrier for a ${shp.status} shipment.`,
+      });
     }
 
     // Idempotency replay check
@@ -313,6 +317,23 @@ export class CarrierService {
       input.idempotencyKey,
     );
     if (existingByIdem) {
+      if (
+        existingByIdem.shipment_id !== shipmentId ||
+        existingByIdem.carrier_account_id !== input.carrierAccountId
+      ) {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: 'Idempotency key already used for a different shipment or carrier account.',
+        });
+      }
+      if (existingByIdem.booking_status === 'failed') {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: 'Idempotency key belongs to a failed carrier booking.',
+        });
+      }
       const events = await this.repo.listTrackingEvents(pool, existingByIdem.id);
       return mapCarrierBooking(existingByIdem, events);
     }

@@ -4,7 +4,6 @@ import {
   type CompatibilityCheckResult,
   type EnvironmentalViolation,
   type LocationUtilization,
-  type Warehouse,
   type WarehouseCapacityOverview,
 } from '@ops/contracts';
 import {
@@ -24,10 +23,10 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouse } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ProductLookup } from '../../components/EntityLookups.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listWarehouses } from '../../services/wh01Client.js';
 import {
   checkCompatibility,
   getWarehouseCapacityOverview,
@@ -50,10 +49,9 @@ const VIOL_TONE: Record<
 
 export function CapacityEnvironmentalPage() {
   const { user } = useAuth();
+  const { warehouses, selectedWarehouseId, setSelectedWarehouseId, loading: warehousesLoading } = useSyncedWarehouse();
   const { pushToast } = useToast();
 
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [selectedWarehouseId, setSelectedWarehouseId] = useState('');
   const [overview, setOverview] = useState<WarehouseCapacityOverview | null>(null);
   const [locations, setLocations] = useState<LocationUtilization[]>([]);
   const [violations, setViolations] = useState<EnvironmentalViolation[]>([]);
@@ -78,29 +76,11 @@ export function CapacityEnvironmentalPage() {
   const roles = user?.roles ?? [];
   const canManage = WH01_WRITE_ROLES.some((r) => roles.includes(r));
 
-  useEffect(() => {
-    let active = true;
-    listWarehouses({ page: 1, pageSize: 100 })
-      .then((res) => {
-        if (!active) return;
-        setWarehouses(res.items);
-        const first = res.items[0];
-        if (first && !selectedWarehouseId) {
-          setSelectedWarehouseId(first.id);
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'Failed to load warehouses.');
-        setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [selectedWarehouseId]);
-
   const loadWorkspace = useCallback(async () => {
-    if (!selectedWarehouseId) return;
+    if (!selectedWarehouseId) {
+      if (!warehousesLoading) setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -121,7 +101,7 @@ export function CapacityEnvironmentalPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedWarehouseId]);
+  }, [selectedWarehouseId, warehousesLoading]);
 
   useEffect(() => {
     void loadWorkspace();

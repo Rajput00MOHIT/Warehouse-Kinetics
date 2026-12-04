@@ -212,6 +212,25 @@ export class InboundOpsService {
         throw err;
       }
 
+      if (input.inboundOrderIds.length > 0) {
+        const orderCheck = await tx.query<{ id: string; warehouse_id: string }>(
+          `SELECT id, warehouse_id FROM inbound_orders WHERE id = ANY($1::uuid[])`,
+          [input.inboundOrderIds],
+        );
+        const validIds = new Set(
+          orderCheck.rows.filter((r) => r.warehouse_id === input.warehouseId).map((r) => r.id),
+        );
+        for (const orderId of input.inboundOrderIds) {
+          if (!validIds.has(orderId)) {
+            throw new AppError({
+              statusCode: 400,
+              code: 'VALIDATION_ERROR',
+              message: `Inbound order ${orderId} does not exist in this warehouse.`,
+            });
+          }
+        }
+      }
+
       for (const orderId of input.inboundOrderIds) {
         await tx.query(
           `INSERT INTO inbound_container_orders (id, container_id, inbound_order_id)
@@ -863,6 +882,13 @@ export class InboundOpsService {
         throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'QC inspection not found.' });
       }
       this.assertWarehouseAccess(qc.warehouse_id, principal);
+      if (qc.status !== 'pending') {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: `QC inspection decision is final (current status: ${qc.status}).`,
+        });
+      }
       if (input.expectedVersion !== undefined && qc.version !== input.expectedVersion) {
         throw new AppError({ statusCode: 409, code: 'CONFLICT', message: 'QC inspection modified concurrently.' });
       }

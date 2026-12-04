@@ -132,6 +132,49 @@ export class PortalService {
     }
 
     // Internal portal admin
+    if (!principal.hasGlobalWarehouseAccess) {
+      if (principal.warehouseIds.length === 0) {
+        if (requestedClientId) {
+          throw new AppError({
+            statusCode: 403,
+            code: 'PERMISSION_DENIED',
+            message: 'Client is not allocated to any warehouse in your scope.',
+          });
+        }
+        return { clientIds: [], singleClientId: null };
+      }
+
+      if (requestedClientId) {
+        const allocCheck = await pool.query<{ client_id: string }>(
+          `SELECT client_id
+           FROM client_warehouse_allocations
+           WHERE client_id = $1 AND warehouse_id = ANY($2::uuid[]) AND is_active = true
+           LIMIT 1`,
+          [requestedClientId, principal.warehouseIds],
+        );
+        if (allocCheck.rows.length === 0) {
+          throw new AppError({
+            statusCode: 403,
+            code: 'PERMISSION_DENIED',
+            message: 'Client is not allocated to any warehouse in your scope.',
+          });
+        }
+        return { clientIds: [requestedClientId], singleClientId: requestedClientId };
+      }
+
+      const scopedClientsRes = await pool.query<{ client_id: string }>(
+        `SELECT DISTINCT client_id
+         FROM client_warehouse_allocations
+         WHERE warehouse_id = ANY($1::uuid[]) AND is_active = true`,
+        [principal.warehouseIds],
+      );
+      const scopedClientIds = scopedClientsRes.rows.map((r) => r.client_id);
+      return {
+        clientIds: scopedClientIds,
+        singleClientId: scopedClientIds.length === 1 ? (scopedClientIds[0] ?? null) : null,
+      };
+    }
+
     if (requestedClientId) {
       return { clientIds: [requestedClientId], singleClientId: requestedClientId };
     }
@@ -261,6 +304,16 @@ export class PortalService {
         code: 'VALIDATION_ERROR',
         message: 'A client organization is required to submit an order.',
       });
+    }
+    if (!this.isPortalAdmin(principal)) {
+      const role = await this.repo.getUserClientRole(pool, principal.userId, targetClientId);
+      if (role === 'viewer') {
+        throw new AppError({
+          statusCode: 403,
+          code: 'PERMISSION_DENIED',
+          message: 'Read-only client portal viewers cannot submit outbound orders.',
+        });
+      }
     }
 
     const allocated = await this.repo.hasClientWarehouseAllocation(
@@ -1095,12 +1148,12 @@ export class PortalService {
     };
     const res = await this.wh15Service.listConnectors(scopedPrincipal, {
       ...(query.warehouseId ? { warehouseId: query.warehouseId } : {}),
-      page: 1,
-      pageSize: 100,
+      clientIds,
+      page: query.page,
+      pageSize: query.pageSize,
       sortDir: 'desc',
     });
-    const filtered = res.items.filter((c) => c.clientId && clientIds.includes(c.clientId));
-    return { items: filtered, totalItems: filtered.length };
+    return { items: res.items, totalItems: res.total };
   }
 
   public async createIntegration(
@@ -1293,12 +1346,12 @@ export class PortalService {
     };
     const res = await this.wh15Service.listOutbox(scopedPrincipal, {
       ...(query.warehouseId ? { warehouseId: query.warehouseId } : {}),
-      page: 1,
-      pageSize: 100,
+      clientIds,
+      page: query.page,
+      pageSize: query.pageSize,
       sortDir: 'desc',
     });
-    const filtered = res.items.filter((e) => e.clientId && clientIds.includes(e.clientId));
-    return { items: filtered, totalItems: filtered.length };
+    return { items: res.items, totalItems: res.total };
   }
 
   public async replayIntegrationOutbox(
@@ -1313,7 +1366,7 @@ export class PortalService {
     }
     const { clientIds } = await this.resolveAuthorizedClientIds(principal, requestedClientId);
     const evRes = await pool.query<{ client_id: string | null }>(
-      `SELECT client_id FROM integration_outbox_events WHERE id = $1`,
+      `SELECT client_id FROM integration_outbound_outbox WHERE id = $1`,
       [eventId],
     );
     const ev = evRes.rows[0];
@@ -1322,6 +1375,16 @@ export class PortalService {
     }
     if (!ev.client_id || !clientIds.includes(ev.client_id)) {
       throw new AppError({ statusCode: 403, code: 'PERMISSION_DENIED', message: 'Cross-client outbox replay is not permitted.' });
+    }
+    if (!this.isPortalAdmin(principal)) {
+      const role = await this.repo.getUserClientRole(pool, principal.userId, ev.client_id);
+      if (role === 'viewer') {
+        throw new AppError({
+          statusCode: 403,
+          code: 'PERMISSION_DENIED',
+          message: 'Read-only client portal viewers cannot replay integration outbox events.',
+        });
+      }
     }
     const scopedPrincipal: RequestPrincipal = {
       ...principal,

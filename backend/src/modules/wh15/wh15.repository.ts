@@ -242,6 +242,7 @@ export class Wh15Repository {
 
   async listConnectors(filters: {
     warehouseIds?: string[] | undefined;
+    clientIds?: string[] | undefined;
     status?: string | undefined;
     page: number;
     pageSize: number;
@@ -252,6 +253,10 @@ export class Wh15Repository {
     if (filters.warehouseIds && filters.warehouseIds.length > 0) {
       clauses.push(`warehouse_id = ANY($${idx++}::uuid[])`);
       params.push(filters.warehouseIds);
+    }
+    if (filters.clientIds !== undefined) {
+      clauses.push(`client_id = ANY($${idx++}::uuid[])`);
+      params.push(filters.clientIds);
     }
     if (filters.status) {
       clauses.push(`status = $${idx++}`);
@@ -347,9 +352,16 @@ export class Wh15Repository {
     );
     await client.query(
       `UPDATE integration_credentials
+       SET status = 'revoked',
+           revoked_at = CURRENT_TIMESTAMP
+       WHERE connector_id = $1 AND credential_kind = $2 AND status = 'rotating_grace'`,
+      [connectorId, kind],
+    );
+    await client.query(
+      `UPDATE integration_credentials
        SET status = $3::varchar,
            revoked_at = CASE WHEN $3::varchar = 'revoked' THEN CURRENT_TIMESTAMP ELSE revoked_at END
-       WHERE connector_id = $1 AND credential_kind = $2 AND status IN ('active', 'rotating_grace')`,
+       WHERE connector_id = $1 AND credential_kind = $2 AND status = 'active'`,
       [connectorId, kind, newStatus],
     );
     return (maxRes.rows[0]?.max_ver ?? 0) + 1;
@@ -647,6 +659,7 @@ export class Wh15Repository {
 
   async listOutbox(filters: {
     warehouseIds?: string[] | undefined;
+    clientIds?: string[] | undefined;
     connectorId?: string | undefined;
     status?: string | undefined;
     page: number;
@@ -658,6 +671,10 @@ export class Wh15Repository {
     if (filters.warehouseIds && filters.warehouseIds.length > 0) {
       clauses.push(`warehouse_id = ANY($${idx++}::uuid[])`);
       params.push(filters.warehouseIds);
+    }
+    if (filters.clientIds !== undefined) {
+      clauses.push(`client_id = ANY($${idx++}::uuid[])`);
+      params.push(filters.clientIds);
     }
     if (filters.connectorId) {
       clauses.push(`connector_id = $${idx++}::uuid`);
@@ -693,7 +710,7 @@ export class Wh15Repository {
        SET payload = NULL, payload_purged_at = CURRENT_TIMESTAMP
        WHERE payload IS NOT NULL
          AND purge_after_at <= CURRENT_TIMESTAMP
-         AND status IN ('delivered', 'dead_letter')`,
+         AND status = 'delivered'`,
     );
     return {
       inboundPurged: inb.rowCount ?? 0,

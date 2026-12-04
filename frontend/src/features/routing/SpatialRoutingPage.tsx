@@ -7,7 +7,6 @@ import {
   type PathwayNode,
   type PathwayNodeType,
   type RouteResult,
-  type Warehouse,
 } from '@ops/contracts';
 import {
   Alert,
@@ -27,9 +26,9 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouse } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listWarehouses } from '../../services/wh01Client.js';
 import {
   calculatePickRoute,
   createPathwayEdge,
@@ -45,8 +44,11 @@ export function SpatialRoutingPage() {
   const { pushToast } = useToast();
   const canEdit = WH01_WRITE_ROLES.some((r) => (user?.roles ?? []).includes(r));
 
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [warehouseId, setWarehouseId] = useState('');
+  const {
+    warehouses,
+    selectedWarehouseId: warehouseId,
+    setSelectedWarehouseId: setWarehouseId,
+  } = useSyncedWarehouse();
   const [layout, setLayout] = useState<WarehouseSpatialLayout | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -82,18 +84,6 @@ export function SpatialRoutingPage() {
   const [simResult, setSimResult] = useState<RouteResult | null>(null);
   const [simRunning, setSimRunning] = useState(false);
 
-  const loadWarehouses = useCallback(async () => {
-    try {
-      const res = await listWarehouses({ page: 1, pageSize: 100 });
-      setWarehouses(res.items);
-      if (res.items[0] && !warehouseId) {
-        setWarehouseId(res.items[0].id);
-      }
-    } catch {
-      setWarehouses([]);
-    }
-  }, [warehouseId]);
-
   const loadLayout = useCallback(async () => {
     if (!warehouseId) {
       setLoading(false);
@@ -116,10 +106,6 @@ export function SpatialRoutingPage() {
       setLoading(false);
     }
   }, [warehouseId, simStartNodeId, fromNodeId]);
-
-  useEffect(() => {
-    void loadWarehouses();
-  }, [loadWarehouses]);
 
   useEffect(() => {
     void loadLayout();

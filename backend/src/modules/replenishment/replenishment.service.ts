@@ -401,7 +401,7 @@ export class ReplenishmentService {
            AND client_id = $2
            AND product_id = $3
            AND destination_location_id = $4
-           AND status IN ('suggested', 'planned', 'assigned', 'in_progress')`,
+           AND status IN ('suggested', 'planned', 'assigned', 'in_progress', 'partially_completed')`,
         [policy.warehouseId, policy.clientId, policy.productId, policy.pickLocationId],
       );
 
@@ -599,7 +599,7 @@ export class ReplenishmentService {
         const openRes = await pool.query<{ id: string }>(
           `SELECT id FROM replenishment_recommendations
            WHERE warehouse_id = $1 AND product_id = $2 AND destination_location_id = $3
-             AND status IN ('suggested', 'planned', 'assigned', 'in_progress')`,
+             AND status IN ('suggested', 'planned', 'assigned', 'in_progress', 'partially_completed')`,
           [waveCheck.warehouseId, sf.productId, sf.locationId],
         );
         if (openRes.rows.length > 0) {
@@ -869,6 +869,10 @@ export class ReplenishmentService {
         actor,
         tx,
       );
+
+      if (execution.idempotentReplay) {
+        return (await this.repo.findRecommendationById(tx, id))!;
+      }
 
       const newMovedQty = rec.movedQtyBase + qtyToMove;
       const newRemainingQty = Math.max(0, rec.recommendedQtyBase - newMovedQty);

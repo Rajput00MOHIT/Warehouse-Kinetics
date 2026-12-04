@@ -402,6 +402,31 @@ export class AdvancedPickingService {
       const seg = segRes.rows[0]!;
       assertWarehouseScope(principal, seg.warehouse_id);
 
+      const taskRes = await tx.query<{ assigned_to: string | null; status: string }>(
+        `SELECT assigned_to, status FROM pick_tasks WHERE id = $1 FOR UPDATE`,
+        [taskId],
+      );
+      const task = taskRes.rows[0];
+      if (!task) {
+        throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Pick task not found.' });
+      }
+      const isSupervisor = WH09_MANAGE_ROLES.some((r) => principal.roles.includes(r));
+      const effectiveAssignee = seg.assigned_to ?? task.assigned_to;
+      if (!isSupervisor && effectiveAssignee && effectiveAssignee !== principal.userId) {
+        throw new AppError({
+          statusCode: 403,
+          code: 'PERMISSION_DENIED',
+          message: 'Only the assigned picker or a supervisor can hand off this zone segment.',
+        });
+      }
+      if (task.status === 'pending' || task.status === 'assigned') {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: 'Pick task must be in_progress or completed before handing off a zone segment.',
+        });
+      }
+
       if (Number(seg.version) !== input.version) {
         throw new AppError({ statusCode: 409, code: 'CONFLICT', message: 'Zone segment version mismatch.' });
       }
@@ -417,6 +442,25 @@ export class AdvancedPickingService {
           statusCode: 409,
           code: 'CONFLICT',
           message: `Zone segment is already '${seg.status}'.`,
+        });
+      }
+
+      const unpickedRes = await tx.query<{ id: string }>(
+        `SELECT ptl.id
+         FROM pick_task_lines ptl
+         JOIN locations l ON l.id = ptl.location_id
+         WHERE ptl.task_id = $1
+           AND ($2::uuid IS NULL OR l.zone_id = $2::uuid)
+           AND ptl.status NOT IN ('picked', 'short_closed', 'cancelled')
+           AND ptl.picked_base_qty < ptl.target_base_qty
+         LIMIT 1`,
+        [taskId, seg.zone_id],
+      );
+      if (unpickedRes.rows.length > 0) {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: 'Cannot hand off zone segment while lines in this zone remain unpicked.',
         });
       }
 
@@ -565,18 +609,40 @@ export class AdvancedPickingService {
     const pool = this.requirePool();
 
     const res = await pool.query(
-      `SELECT u.id AS operator_id,
+      `WITH pt_agg AS (
+         SELECT assigned_to AS user_id,
+                COUNT(*) FILTER (WHERE status IN ('completed', 'short_closed'))::int AS tasks_completed,
+                COUNT(*)::int AS total_tasks
+         FROM pick_tasks
+         WHERE warehouse_id = $1 AND assigned_to IS NOT NULL
+         GROUP BY assigned_to
+       ),
+       pe_agg AS (
+         SELECT picked_by AS user_id,
+                COUNT(*)::int AS executions_count,
+                COALESCE(SUM(picked_qty_base), 0)::numeric AS total_units_picked
+         FROM pick_executions
+         WHERE warehouse_id = $1
+         GROUP BY picked_by
+       ),
+       pex_agg AS (
+         SELECT reported_by AS user_id,
+                COUNT(*)::int AS exceptions_reported
+         FROM pick_exceptions
+         WHERE warehouse_id = $1
+         GROUP BY reported_by
+       )
+       SELECT u.id AS operator_id,
               u.full_name AS operator_name,
-              COUNT(DISTINCT CASE WHEN pt.status IN ('completed','short_closed') THEN pt.id END)::int AS tasks_completed,
-              COUNT(DISTINCT pe.id)::int AS executions_count,
-              COALESCE(SUM(pe.picked_qty_base), 0)::numeric AS total_units_picked,
-              COUNT(DISTINCT pex.id)::int AS exceptions_reported
+              COALESCE(pt.tasks_completed, 0)::int AS tasks_completed,
+              COALESCE(pe.executions_count, 0)::int AS executions_count,
+              COALESCE(pe.total_units_picked, 0)::numeric AS total_units_picked,
+              COALESCE(pex.exceptions_reported, 0)::int AS exceptions_reported
        FROM users u
-       LEFT JOIN pick_tasks pt ON pt.assigned_to = u.id AND pt.warehouse_id = $1
-       LEFT JOIN pick_executions pe ON pe.picked_by = u.id AND pe.warehouse_id = $1
-       LEFT JOIN pick_exceptions pex ON pex.reported_by = u.id AND pex.warehouse_id = $1
-       WHERE pt.id IS NOT NULL OR pe.id IS NOT NULL OR pex.id IS NOT NULL
-       GROUP BY u.id, u.full_name
+       LEFT JOIN pt_agg pt ON pt.user_id = u.id
+       LEFT JOIN pe_agg pe ON pe.user_id = u.id
+       LEFT JOIN pex_agg pex ON pex.user_id = u.id
+       WHERE pt.user_id IS NOT NULL OR pe.user_id IS NOT NULL OR pex.user_id IS NOT NULL
        ORDER BY total_units_picked DESC`,
       [warehouseId],
     );

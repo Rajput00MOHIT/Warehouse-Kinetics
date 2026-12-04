@@ -123,6 +123,7 @@ export class ShiprocketAdapter implements CarrierAdapter {
       // Official Shiprocket Open API v1 endpoint
       const res = await fetch('https://apiv2.shiprocket.in/v1/external/orders/create/adhoc', {
         method: 'POST',
+        signal: AbortSignal.timeout(15000),
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${req.credentials.apiTokenOrKey}`,
@@ -307,6 +308,51 @@ export class ShiprocketAdapter implements CarrierAdapter {
     environment: 'sandbox' | 'production';
     credentials: CarrierCredentials;
   }): Promise<CarrierNormalizedEvent[]> {
+    if (params.environment === 'production' && params.credentials.apiTokenOrKey) {
+      const res = await fetch(
+        `https://apiv2.shiprocket.in/v1/external/courier/track/awb/${encodeURIComponent(params.awbTrackingNumber)}`,
+        {
+          method: 'GET',
+          signal: AbortSignal.timeout(15000),
+          headers: {
+            Authorization: `Bearer ${params.credentials.apiTokenOrKey}`,
+          },
+        },
+      );
+      if (!res.ok) {
+        throw new Error(`Shiprocket tracking API returned ${res.status}`);
+      }
+      const data = (await res.json()) as {
+        tracking_data?: {
+          shipment_track?: Array<{ current_status?: string; updated_time_stamp?: string; destination?: string }>;
+          shipment_track_activities?: Array<{
+            activity?: string;
+            date?: string;
+            location?: string;
+            'sr-status-label'?: string;
+          }>;
+        };
+      };
+      const activities = data.tracking_data?.shipment_track_activities ?? [];
+      return activities.map((act, idx) => {
+        const rawStatus = String(act['sr-status-label'] ?? act.activity ?? 'IN_TRANSIT');
+        const eventTs = act.date ? new Date(act.date).toISOString() : new Date().toISOString();
+        const safeTs = Number.isNaN(Date.parse(eventTs)) ? new Date().toISOString() : eventTs;
+        return {
+          providerEventId: createHash('sha256')
+            .update(`${params.awbTrackingNumber}:${rawStatus}:${safeTs}:${idx}`)
+            .digest('hex')
+            .slice(0, 24),
+          canonicalStatus: mapShiprocketStatus(rawStatus),
+          rawStatus,
+          locationText: act.location ?? null,
+          description: act.activity ?? rawStatus,
+          eventTimestamp: safeTs,
+          rawPayload: act as Record<string, unknown>,
+        };
+      });
+    }
+
     const now = new Date().toISOString();
     return [
       {
@@ -327,6 +373,26 @@ export class ShiprocketAdapter implements CarrierAdapter {
     environment: 'sandbox' | 'production';
     credentials: CarrierCredentials;
   }): Promise<{ cancelled: boolean; rawResponse: Record<string, unknown> }> {
+    if (params.environment === 'production' && params.credentials.apiTokenOrKey) {
+      const res = await fetch('https://apiv2.shiprocket.in/v1/external/orders/cancel', {
+        method: 'POST',
+        signal: AbortSignal.timeout(15000),
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${params.credentials.apiTokenOrKey}`,
+        },
+        body: JSON.stringify({ ids: [params.carrierOrderRef] }),
+      });
+      if (!res.ok) {
+        throw new Error(`Shiprocket cancel API returned ${res.status}`);
+      }
+      const data = (await res.json()) as Record<string, unknown>;
+      return {
+        cancelled: true,
+        rawResponse: data,
+      };
+    }
+
     return {
       cancelled: true,
       rawResponse: {

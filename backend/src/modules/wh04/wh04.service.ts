@@ -688,9 +688,9 @@ export class Wh04Service {
         });
       }
 
-      // Validate inbound order state if linked
+      // Validate inbound order state if linked (lock row to serialize concurrent session starts)
       if (input.inboundOrderId) {
-        const order = await this.repo.getInboundOrderById(tx, input.inboundOrderId);
+        const order = await this.repo.lockInboundOrderForUpdate(tx, input.inboundOrderId);
         if (!order) {
           throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Inbound order not found.' });
         }
@@ -951,7 +951,14 @@ export class Wh04Service {
 
       // Validate expiry & shelf life
       if (product.track_expiry) {
-        for (const te of input.tracking ?? []) {
+        if (!input.tracking || input.tracking.length === 0) {
+          throw new AppError({
+            statusCode: 422,
+            code: 'VALIDATION_ERROR',
+            message: 'Product requires expiry date for all tracking entries.',
+          });
+        }
+        for (const te of input.tracking) {
           if (!te.expiryDate) {
             throw new AppError({
               statusCode: 422,
@@ -1000,6 +1007,18 @@ export class Wh04Service {
           code: 'VALIDATION_ERROR',
           message: 'Base UOM "unit" requires integer base quantities.',
         });
+      }
+
+      if (product.track_batch || product.track_serial || product.track_expiry) {
+        const totalLineBaseQty = roundQty(acceptedBaseQty + damagedBaseQty);
+        const trackingSum = roundQty((input.tracking ?? []).reduce((sum, te) => sum + te.qtyBase, 0));
+        if (Math.abs(trackingSum - totalLineBaseQty) > 0.0001) {
+          throw new AppError({
+            statusCode: 422,
+            code: 'VALIDATION_ERROR',
+            message: `Tracking quantities (${trackingSum}) must equal total received base quantity (${totalLineBaseQty}).`,
+          });
+        }
       }
 
       const line = await this.repo.insertReceiptLine(tx, {
@@ -1192,6 +1211,13 @@ export class Wh04Service {
       if (!discrepancy) {
         throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Discrepancy not found.' });
       }
+      if (discrepancy.createdBy === principal.userId) {
+        throw new AppError({
+          statusCode: 403,
+          code: 'PERMISSION_DENIED',
+          message: 'You cannot approve a discrepancy you created.',
+        });
+      }
       if (discrepancy.resolutionStatus !== 'pending') {
         throw new AppError({
           statusCode: 409,
@@ -1323,12 +1349,26 @@ export class Wh04Service {
         // Approver must have elevated role
         assertHasRole(principal, WH04_APPROVE_ROLES);
 
-        // Non-self: approver cannot be the receiver
+        // Non-self: approver cannot be the receiver or the user who recorded/created the discrepancy
         if (receipt.receivedBy === principal.userId) {
           throw new AppError({
             statusCode: 403,
             code: 'PERMISSION_DENIED',
             message: 'The receipt approver cannot be the same as the receiver.',
+          });
+        }
+        const selfRecordedRes = await tx.query<{ id: string }>(
+          `SELECT id FROM receipt_discrepancies WHERE receipt_id = $1 AND created_by = $2
+           UNION ALL
+           SELECT id FROM receipt_lines WHERE receipt_id = $1 AND recorded_by = $2
+           LIMIT 1`,
+          [receiptId, principal.userId],
+        );
+        if (selfRecordedRes.rows.length > 0) {
+          throw new AppError({
+            statusCode: 403,
+            code: 'PERMISSION_DENIED',
+            message: 'The receipt approver cannot be the user who recorded lines or discrepancies on this receipt.',
           });
         }
 
@@ -1453,6 +1493,37 @@ export class Wh04Service {
           code: 'CONFLICT',
           message: `Only in_progress receipts can be cancelled. Current status: ${receipt.status}.`,
         });
+      }
+
+      // Revert inbound line quantities accumulated by this cancelled receipt
+      const lineSumsRes = await tx.query<{
+        inbound_line_id: string;
+        sum_accepted: string | number;
+        sum_damaged: string | number;
+      }>(
+        `SELECT inbound_line_id,
+                COALESCE(SUM(accepted_base_qty), 0) AS sum_accepted,
+                COALESCE(SUM(damaged_base_qty), 0) AS sum_damaged
+         FROM receipt_lines
+         WHERE receipt_id = $1 AND inbound_line_id IS NOT NULL
+         GROUP BY inbound_line_id`,
+        [receiptId],
+      );
+      for (const row of lineSumsRes.rows) {
+        await tx.query(
+          `UPDATE inbound_lines
+           SET received_accepted_base_qty = GREATEST(0, received_accepted_base_qty - $2::numeric),
+               received_damaged_base_qty = GREATEST(0, received_damaged_base_qty - $3::numeric),
+               line_status = CASE
+                 WHEN GREATEST(0, received_accepted_base_qty - $2::numeric) >= expected_base_qty THEN 'received'
+                 WHEN GREATEST(0, received_accepted_base_qty - $2::numeric) > 0
+                   OR GREATEST(0, received_damaged_base_qty - $3::numeric) > 0 THEN 'partially_received'
+                 ELSE 'open'
+               END,
+               updated_at = NOW()
+           WHERE id = $1`,
+          [row.inbound_line_id, Number(row.sum_accepted), Number(row.sum_damaged)],
+        );
       }
 
       const updated = await this.repo.transitionReceiptStatus(

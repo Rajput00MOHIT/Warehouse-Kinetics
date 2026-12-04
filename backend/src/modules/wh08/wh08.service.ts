@@ -199,12 +199,26 @@ function mapReservationEvent(row: ReservationEventRow): ReservationEvent {
   };
 }
 
-function daysUntilExpiry(expiryDate: Date | string | null, nowUtc: Date): number | null {
+function getTodayDateStr(timeZone: string | null | undefined, now: Date): string {
+  const tz = timeZone && timeZone.trim().length > 0 ? timeZone : 'UTC';
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now);
+  } catch {
+    return now.toISOString().slice(0, 10);
+  }
+}
+
+function daysUntilExpiry(expiryDate: Date | string | null, todayStr: string): number | null {
   if (!expiryDate) return null;
   const dateStr = toDateStr(expiryDate);
   if (!dateStr) return null;
   const expiryMs = Date.parse(`${dateStr}T00:00:00.000Z`);
-  const todayMs = Date.UTC(nowUtc.getUTCFullYear(), nowUtc.getUTCMonth(), nowUtc.getUTCDate());
+  const todayMs = Date.parse(`${todayStr}T00:00:00.000Z`);
   return Math.floor((expiryMs - todayMs) / (1000 * 60 * 60 * 24));
 }
 
@@ -244,6 +258,60 @@ export class Wh08Service {
     return this.pool;
   }
 
+  private async validateOrderLineInput(
+    db: DbClient,
+    clientId: string,
+    line: CreateOutboundOrderLineInput,
+  ): Promise<{
+    uomCode: OutboundOrderLineRow['ordered_uom_code'];
+    multiplier: number;
+    orderedBaseQty: number;
+  }> {
+    const prod = await this.repo.findProductWithUom(db, clientId, line.productId, line.orderedUomCode);
+    if (!prod) {
+      throw new AppError({
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+        message: `Product ${line.productId} or UOM ${line.orderedUomCode ?? 'base'} not found for client.`,
+      });
+    }
+    if (prod.status !== 'active') {
+      throw new AppError({
+        statusCode: 409,
+        code: 'CONFLICT',
+        message: `Product ${prod.sku_code} is not active (status: ${prod.status}).`,
+      });
+    }
+    const multiplier = Number(prod.base_quantity_multiplier);
+    const orderedBaseQty = roundQty(line.orderedQty * multiplier);
+    if (orderedBaseQty <= 0) {
+      throw new AppError({
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'Ordered base quantity must be positive.',
+      });
+    }
+    if (line.requestedSerialNumber && orderedBaseQty !== 1) {
+      throw new AppError({
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'Serial-specific order lines must have a base quantity of 1.',
+      });
+    }
+    if (prod.track_serial && !Number.isInteger(orderedBaseQty)) {
+      throw new AppError({
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+        message: 'Serial-tracked products require integer base quantities.',
+      });
+    }
+    return {
+      uomCode: prod.uom_code,
+      multiplier,
+      orderedBaseQty,
+    };
+  }
+
   private async validateAndInsertLines(
     db: DbClient,
     orderId: string,
@@ -254,45 +322,7 @@ export class Wh08Service {
     const inserted: OutboundOrderLineRow[] = [];
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i]!;
-      const prod = await this.repo.findProductWithUom(db, clientId, line.productId, line.orderedUomCode);
-      if (!prod) {
-        throw new AppError({
-          statusCode: 400,
-          code: 'VALIDATION_ERROR',
-          message: `Product ${line.productId} or UOM ${line.orderedUomCode ?? 'base'} not found for client.`,
-        });
-      }
-      if (prod.status !== 'active') {
-        throw new AppError({
-          statusCode: 409,
-          code: 'CONFLICT',
-          message: `Product ${prod.sku_code} is not active (status: ${prod.status}).`,
-        });
-      }
-      const multiplier = Number(prod.base_quantity_multiplier);
-      const orderedBaseQty = roundQty(line.orderedQty * multiplier);
-      if (orderedBaseQty <= 0) {
-        throw new AppError({
-          statusCode: 400,
-          code: 'VALIDATION_ERROR',
-          message: 'Ordered base quantity must be positive.',
-        });
-      }
-      if (line.requestedSerialNumber && orderedBaseQty !== 1) {
-        throw new AppError({
-          statusCode: 400,
-          code: 'VALIDATION_ERROR',
-          message: 'Serial-specific order lines must have a base quantity of 1.',
-        });
-      }
-      if (prod.track_serial && !Number.isInteger(orderedBaseQty)) {
-        throw new AppError({
-          statusCode: 400,
-          code: 'VALIDATION_ERROR',
-          message: 'Serial-tracked products require integer base quantities.',
-        });
-      }
-
+      const validated = await this.validateOrderLineInput(db, clientId, line);
       const row = await this.repo.insertOrderLine(db, {
         id: randomUUID(),
         orderId,
@@ -300,16 +330,109 @@ export class Wh08Service {
         warehouseId,
         clientId,
         productId: line.productId,
-        orderedUomCode: prod.uom_code,
-        uomMultiplierSnapshot: multiplier,
+        orderedUomCode: validated.uomCode,
+        uomMultiplierSnapshot: validated.multiplier,
         orderedQty: line.orderedQty,
-        orderedBaseQty,
+        orderedBaseQty: validated.orderedBaseQty,
         requestedBatchNumber: line.requestedBatchNumber ?? null,
         requestedSerialNumber: line.requestedSerialNumber ?? null,
       });
       inserted.push(row);
     }
     return inserted;
+  }
+
+  private async replaceOrderLines(
+    db: DbClient,
+    orderId: string,
+    warehouseId: string,
+    clientId: string,
+    lines: CreateOutboundOrderLineInput[],
+  ): Promise<void> {
+    const refRes = await db.query<{ order_line_id: string }>(
+      `SELECT DISTINCT order_line_id FROM order_allocations WHERE order_id = $1
+       UNION
+       SELECT DISTINCT order_line_id FROM reservation_events WHERE order_id = $1`,
+      [orderId],
+    );
+    const referencedIds = new Set(refRes.rows.map((r) => r.order_line_id));
+    if (referencedIds.size === 0) {
+      await this.repo.deleteOrderLines(db, orderId);
+      await this.validateAndInsertLines(db, orderId, warehouseId, clientId, lines);
+      return;
+    }
+
+    const existingLines = await this.repo.listOrderLines(db, orderId, true);
+    await db.query(
+      `DELETE FROM outbound_order_lines WHERE order_id = $1 AND id <> ALL($2::uuid[])`,
+      [orderId, [...referencedIds]],
+    );
+    await db.query(
+      `UPDATE outbound_order_lines SET line_number = line_number + 10000 WHERE order_id = $1`,
+      [orderId],
+    );
+
+    const usedReferencedIds = new Set<string>();
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]!;
+      const validated = await this.validateOrderLineInput(db, clientId, line);
+      const reusable = existingLines.find(
+        (ex) =>
+          referencedIds.has(ex.id) &&
+          !usedReferencedIds.has(ex.id) &&
+          ex.product_id === line.productId,
+      );
+      if (reusable) {
+        usedReferencedIds.add(reusable.id);
+        await db.query(
+          `UPDATE outbound_order_lines
+           SET line_number = $2,
+               ordered_uom_code = $3,
+               uom_multiplier_snapshot = $4,
+               ordered_qty = $5,
+               ordered_base_qty = $6,
+               requested_batch_number = $7,
+               requested_serial_number = $8,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = $1`,
+          [
+            reusable.id,
+            i + 1,
+            validated.uomCode,
+            validated.multiplier,
+            line.orderedQty,
+            validated.orderedBaseQty,
+            line.requestedBatchNumber ?? null,
+            line.requestedSerialNumber ?? null,
+          ],
+        );
+      } else {
+        await this.repo.insertOrderLine(db, {
+          id: randomUUID(),
+          orderId,
+          lineNumber: i + 1,
+          warehouseId,
+          clientId,
+          productId: line.productId,
+          orderedUomCode: validated.uomCode,
+          uomMultiplierSnapshot: validated.multiplier,
+          orderedQty: line.orderedQty,
+          orderedBaseQty: validated.orderedBaseQty,
+          requestedBatchNumber: line.requestedBatchNumber ?? null,
+          requestedSerialNumber: line.requestedSerialNumber ?? null,
+        });
+      }
+    }
+
+    for (const refId of referencedIds) {
+      if (!usedReferencedIds.has(refId)) {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: 'Cannot remove an order line that has historic allocation or reservation records.',
+        });
+      }
+    }
   }
 
   private async releaseReservedAllocations(
@@ -432,6 +555,9 @@ export class Wh08Service {
 
     return withTransaction(pool, async (tx) => {
       if (input.idempotencyKey) {
+        await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+          `wh08:create:${input.warehouseId}:${input.idempotencyKey}`,
+        ]);
         const existing = await this.repo.findOrderByIdempotencyKey(tx, input.warehouseId, input.idempotencyKey);
         if (existing) {
           if (existing.request_fingerprint !== fingerprint) {
@@ -545,8 +671,7 @@ export class Wh08Service {
 
       await this.repo.updateOrder(tx, orderId, patch);
       if (input.lines !== undefined) {
-        await this.repo.deleteOrderLines(tx, orderId);
-        await this.validateAndInsertLines(tx, orderId, order.warehouse_id, order.client_id, input.lines);
+        await this.replaceOrderLines(tx, orderId, order.warehouse_id, order.client_id, input.lines);
       }
 
       await this.wh06Repo.insertAuditLog(tx, {
@@ -759,11 +884,17 @@ export class Wh08Service {
 
       const lines = await this.repo.listOrderLines(tx, orderId, true);
       const now = new Date();
+      const whTzRes = await tx.query<{ timezone: string | null }>(
+        `SELECT timezone FROM warehouses WHERE id = $1`,
+        [order.warehouse_id],
+      );
+      const todayInWh = getTodayDateStr(whTzRes.rows[0]?.timezone, now);
       const plannedAllocations: Array<{
         line: OutboundOrderLineRow;
         balance: CandidateBalanceRow;
         qty: number;
       }> = [];
+      const plannedByBalance = new Map<string, number>();
       const needsReplenishment: AllocateOrderResult['needsReplenishment'] = [];
       const lineAllocatedTotals = new Map<string, number>();
 
@@ -787,13 +918,50 @@ export class Wh08Service {
         });
 
         const hasOverride = Boolean(line.shelf_life_override_approved_by);
+        let effectiveMinDays: number | null = prod.min_remaining_shelf_life_days;
+        let allowMissingExpiry = false;
+        if (prod.track_expiry && !hasOverride) {
+          const ruleRes = await tx.query<{
+            min_remaining_shelf_life_days: number | null;
+            min_remaining_shelf_life_pct: number | null;
+            allow_missing_expiry: boolean;
+            shelf_life_days: number | null;
+          }>(
+            `SELECT r.min_remaining_shelf_life_days, r.min_remaining_shelf_life_pct,
+                    r.allow_missing_expiry, p.shelf_life_days
+             FROM client_shelf_life_rules r
+             JOIN products p ON p.id = $3
+             WHERE r.warehouse_id = $1 AND r.client_id = $2 AND r.is_active = true
+               AND (r.product_id = $3 OR r.product_id IS NULL)
+             ORDER BY r.product_id NULLS LAST
+             LIMIT 1`,
+            [order.warehouse_id, order.client_id, line.product_id],
+          );
+          const rule = ruleRes.rows[0];
+          if (rule) {
+            allowMissingExpiry = Boolean(rule.allow_missing_expiry);
+            let ruleDays =
+              rule.min_remaining_shelf_life_days !== null ? Number(rule.min_remaining_shelf_life_days) : null;
+            if (rule.min_remaining_shelf_life_pct !== null && rule.shelf_life_days && Number(rule.shelf_life_days) > 0) {
+              const pctDays = Math.ceil((Number(rule.min_remaining_shelf_life_pct) / 100) * Number(rule.shelf_life_days));
+              ruleDays = ruleDays !== null ? Math.max(ruleDays, pctDays) : pctDays;
+            }
+            if (ruleDays !== null) {
+              effectiveMinDays = effectiveMinDays !== null ? Math.max(effectiveMinDays, ruleDays) : ruleDays;
+            }
+          }
+        }
+
         const eligibleCandidates = rawCandidates.filter((bal) => {
           if (!prod.track_expiry || hasOverride) return true;
-          const remainingDays = daysUntilExpiry(bal.expiry_date, now);
-          if (prod.min_remaining_shelf_life_days !== null) {
-            return remainingDays !== null && remainingDays >= prod.min_remaining_shelf_life_days;
+          const remainingDays = daysUntilExpiry(bal.expiry_date, todayInWh);
+          if (remainingDays === null) {
+            return effectiveMinDays === null || allowMissingExpiry;
           }
-          return remainingDays === null || remainingDays >= 0;
+          if (effectiveMinDays !== null) {
+            return remainingDays >= effectiveMinDays;
+          }
+          return remainingDays >= 0;
         });
 
         const sorted = sortCandidatesByRule(eligibleCandidates, prod.picking_rule);
@@ -801,7 +969,8 @@ export class Wh08Service {
 
         for (const bal of sorted) {
           if (stillNeeded <= 0) break;
-          const avail = roundQty(Number(bal.on_hand_qty_base) - Number(bal.reserved_qty_base));
+          const alreadyPlanned = plannedByBalance.get(bal.id) ?? 0;
+          const avail = roundQty(Number(bal.on_hand_qty_base) - Number(bal.reserved_qty_base) - alreadyPlanned);
           if (avail <= 0) continue;
 
           let takeQty = Math.min(avail, stillNeeded);
@@ -813,6 +982,7 @@ export class Wh08Service {
           if (takeQty <= 0) continue;
 
           plannedAllocations.push({ line, balance: bal, qty: takeQty });
+          plannedByBalance.set(bal.id, roundQty(alreadyPlanned + takeQty));
           stillNeeded = roundQty(stillNeeded - takeQty);
         }
 

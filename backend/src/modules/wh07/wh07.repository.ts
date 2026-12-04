@@ -675,7 +675,8 @@ export class Wh07Repository {
          AND l.status = 'active'
          AND l.is_leaf_storable = true
          AND l.location_type = 'storage'
-       ORDER BY l.is_picking_eligible ASC, ${orderBy}`,
+         AND l.is_picking_eligible = false
+       ORDER BY ${orderBy}`,
       [warehouseId, clientId, productId, excludeLocationId],
     );
 

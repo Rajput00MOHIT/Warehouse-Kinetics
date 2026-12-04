@@ -139,7 +139,8 @@ export class Wh07Service {
     }
   }
 
-  private validateDestinationLocation(
+  private async validateDestinationLocation(
+    db: TransactionContext,
     loc: Wh07LocationRow,
     ctx: Wh07ContextRow,
     params: {
@@ -149,7 +150,7 @@ export class Wh07Service {
       confirmAdvisoryCapacity?: boolean;
       requirePickReplenishEligible?: boolean;
     },
-  ): { advisoryUsed: boolean } {
+  ): Promise<{ advisoryUsed: boolean }> {
     if (loc.status !== 'active' || !loc.is_leaf_storable) {
       throw new AppError({
         statusCode: 409,
@@ -203,14 +204,25 @@ export class Wh07Service {
       });
     }
     if (loc.capacity_enforcement !== 'none' && params.movedBaseQty > 0) {
+      const curRes = await db.query<{ on_hand: string; on_hand_weight: string }>(
+        `SELECT COALESCE(SUM(ib.on_hand_qty_base), 0)::text AS on_hand,
+                COALESCE(SUM(ib.on_hand_qty_base * COALESCE(p.weight_kg, 0)), 0)::text AS on_hand_weight
+         FROM inventory_balances ib
+         JOIN products p ON p.id = ib.product_id
+         WHERE ib.warehouse_id = $1 AND ib.location_id = $2`,
+        [loc.warehouse_id, loc.id],
+      );
+      const currentOnHand = parseFloat(curRes.rows[0]?.on_hand ?? '0');
+      const currentWeight = parseFloat(curRes.rows[0]?.on_hand_weight ?? '0');
+
       const unitExceeded =
         loc.max_units !== null &&
-        loc.unit_of_measure === 'unit' &&
-        params.movedBaseQty > loc.max_units;
+        (loc.unit_of_measure === null || loc.unit_of_measure === 'unit') &&
+        roundQty(currentOnHand + params.movedBaseQty) > loc.max_units;
       const weightKg = ctx.weight_kg !== null ? (typeof ctx.weight_kg === 'string' ? parseFloat(ctx.weight_kg) : ctx.weight_kg) : null;
       const maxWeight = loc.max_weight !== null ? (typeof loc.max_weight === 'string' ? parseFloat(loc.max_weight) : loc.max_weight) : null;
       const weightExceeded =
-        maxWeight !== null && weightKg !== null && weightKg * params.movedBaseQty > maxWeight;
+        maxWeight !== null && weightKg !== null && roundQty(currentWeight + weightKg * params.movedBaseQty) > maxWeight;
 
       if (unitExceeded || weightExceeded) {
         if (loc.capacity_enforcement === 'strict') {
@@ -263,7 +275,7 @@ export class Wh07Service {
       if (!loc) {
         throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Pick location not found.' });
       }
-      this.validateDestinationLocation(loc, ctx, {
+      await this.validateDestinationLocation(tx, loc, ctx, {
         clientId: input.clientId,
         stockState: 'available',
         movedBaseQty: 0,
@@ -390,6 +402,8 @@ export class Wh07Service {
       const tasksCreated: InternalMovementTask[] = [];
       const shortageAlerts: ReplenishmentShortageAlert[] = [];
 
+      const plannedByBalanceKey = new Map<string, number>();
+
       for (const rule of rules) {
         const ctx = await this.repo.getContext(tx, rule.warehouseId, rule.clientId, rule.productId);
         if (!ctx || ctx.warehouse_status !== 'active' || !ctx.allocation_active || ctx.product_status !== 'active') {
@@ -436,9 +450,26 @@ export class Wh07Service {
 
         for (const resBal of reserves) {
           if (remainingDeficit <= 0) break;
+          const balKey = `${resBal.locationId}:${resBal.batchNumber ?? ''}:${resBal.serialNumber ?? ''}:${resBal.expiryDate ?? ''}`;
+          const alreadyPlanned = plannedByBalanceKey.get(balKey) ?? 0;
+          const openReservedRes = await tx.query<{ planned: string }>(
+            `SELECT COALESCE(SUM(target_qty_base - moved_qty_base), 0)::text AS planned
+             FROM internal_movement_tasks
+             WHERE warehouse_id = $1
+               AND client_id = $2
+               AND product_id = $3
+               AND source_location_id = $4
+               AND task_type = 'replenishment'
+               AND status IN ('pending', 'assigned', 'in_progress', 'exception_hold')`,
+            [rule.warehouseId, rule.clientId, rule.productId, resBal.locationId],
+          );
+          const alreadyOpenFromLoc = parseFloat(openReservedRes.rows[0]?.planned ?? '0');
+          const effectiveAvail = roundQty(Math.max(0, resBal.availableQtyBase - alreadyPlanned - alreadyOpenFromLoc));
+          if (effectiveAvail <= 0) continue;
+
           const allocQty = ctx.track_serial
-            ? (remainingDeficit >= 1 ? 1 : 0)
-            : roundQty(Math.min(remainingDeficit, resBal.availableQtyBase));
+            ? (remainingDeficit >= 1 && effectiveAvail >= 1 ? 1 : 0)
+            : roundQty(Math.min(remainingDeficit, effectiveAvail));
           if (allocQty <= 0) continue;
 
           const task = await this.repo.createMovementTask(tx, {
@@ -461,6 +492,7 @@ export class Wh07Service {
             actorId: actor.actorId,
           });
           tasksCreated.push(task);
+          plannedByBalanceKey.set(balKey, roundQty(alreadyPlanned + allocQty));
           plannedTotal = roundQty(plannedTotal + allocQty);
           remainingDeficit = roundQty(remainingDeficit - allocQty);
         }
@@ -565,7 +597,7 @@ export class Wh07Service {
       if (!dstLoc) {
         throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Destination location not found.' });
       }
-      this.validateDestinationLocation(dstLoc, ctx, {
+      await this.validateDestinationLocation(tx, dstLoc, ctx, {
         clientId: input.clientId,
         stockState: input.stockState,
         movedBaseQty: input.targetQtyBase,
@@ -848,7 +880,7 @@ export class Wh07Service {
       throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Destination location not found.' });
     }
 
-    const { advisoryUsed } = this.validateDestinationLocation(dstLoc, ctx, {
+    const { advisoryUsed } = await this.validateDestinationLocation(tx, dstLoc, ctx, {
       clientId: params.clientId,
       stockState: params.stockState,
       movedBaseQty,
@@ -1301,6 +1333,13 @@ export class Wh07Service {
 
       const exc = await this.repo.lockExceptionById(tx, exceptionId, taskId);
       if (!exc) throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Movement exception not found.' });
+      if (['completed', 'cancelled'].includes(task.status)) {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: `Cannot resolve exception on terminal task (${task.status}).`,
+        });
+      }
       if (exc.resolutionStatus !== 'pending') {
         throw new AppError({ statusCode: 409, code: 'CONFLICT', message: 'Exception is already resolved.' });
       }

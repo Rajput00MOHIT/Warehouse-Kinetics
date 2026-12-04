@@ -515,23 +515,24 @@ export class Wh13Service {
 
     let eventIdOut = '';
 
-    await withTransaction(this.pool, async (tx) => {
-      const existingIdem = await this.repo.findBillableEventByIdempotencyKey(
-        tx,
-        input.warehouseId,
-        input.idempotencyKey,
-      );
-      if (existingIdem) {
-        if (existingIdem.request_fingerprint !== fingerprint) {
-          throw new AppError({
-            statusCode: 409,
-            code: 'CONFLICT',
-            message: 'Idempotency key already used with a different billable event payload.',
-          });
+    try {
+      await withTransaction(this.pool, async (tx) => {
+        const existingIdem = await this.repo.findBillableEventByIdempotencyKey(
+          tx,
+          input.warehouseId,
+          input.idempotencyKey,
+        );
+        if (existingIdem) {
+          if (existingIdem.request_fingerprint !== fingerprint) {
+            throw new AppError({
+              statusCode: 409,
+              code: 'CONFLICT',
+              message: 'Idempotency key already used with a different billable event payload.',
+            });
+          }
+          eventIdOut = existingIdem.id;
+          return;
         }
-        eventIdOut = existingIdem.id;
-        return;
-      }
 
       const existingSource = await this.repo.findBillableEventBySource(
         tx,
@@ -654,6 +655,29 @@ export class Wh13Service {
         reason: holdReason,
       });
     });
+    } catch (err) {
+      if ((err as { code?: string })?.code === '23505') {
+        const existing = await this.repo.findBillableEventByIdempotencyKey(
+          this.pool,
+          input.warehouseId,
+          input.idempotencyKey,
+        );
+        if (existing) {
+          if (existing.request_fingerprint !== fingerprint) {
+            throw new AppError({
+              statusCode: 409,
+              code: 'CONFLICT',
+              message: 'Idempotency key already used with a different billable event payload.',
+            });
+          }
+          eventIdOut = existing.id;
+        } else {
+          throw err;
+        }
+      } else {
+        throw err;
+      }
+    }
 
     const created = await this.repo.findBillableEventById(this.pool, eventIdOut);
     return mapBillableEvent(created!);
@@ -800,12 +824,13 @@ export class Wh13Service {
 
     let runIdOut = '';
 
-    await withTransaction(this.pool, async (tx) => {
-      const existingIdem = await this.repo.findBillingRunByIdempotencyKey(
-        tx,
-        input.warehouseId,
-        input.idempotencyKey,
-      );
+    try {
+      await withTransaction(this.pool, async (tx) => {
+        const existingIdem = await this.repo.findBillingRunByIdempotencyKey(
+          tx,
+          input.warehouseId,
+          input.idempotencyKey,
+        );
       if (existingIdem) {
         if (existingIdem.request_fingerprint !== fingerprint) {
           throw new AppError({
@@ -1071,6 +1096,29 @@ export class Wh13Service {
         reason: null,
       });
     });
+    } catch (err) {
+      if ((err as { code?: string })?.code === '23505') {
+        const existing = await this.repo.findBillingRunByIdempotencyKey(
+          this.pool,
+          input.warehouseId,
+          input.idempotencyKey,
+        );
+        if (existing) {
+          if (existing.request_fingerprint !== fingerprint) {
+            throw new AppError({
+              statusCode: 409,
+              code: 'CONFLICT',
+              message: 'Idempotency key already used with a different billing run payload.',
+            });
+          }
+          runIdOut = existing.id;
+        } else {
+          throw err;
+        }
+      } else {
+        throw err;
+      }
+    }
 
     return this.loadBillingRunDetail(this.pool, runIdOut);
   }
@@ -1386,12 +1434,36 @@ export class Wh13Service {
 
     let adjIdOut = '';
 
-    await withTransaction(this.pool, async (tx) => {
-      const stmt = await this.repo.findStatementById(tx, input.statementId);
-      if (!stmt) {
-        throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Billing statement not found.' });
-      }
-      assertWarehouseScope(principal, stmt.warehouse_id);
+    try {
+      await withTransaction(this.pool, async (tx) => {
+        const stmt = await this.repo.findStatementById(tx, input.statementId);
+        if (!stmt) {
+          throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Billing statement not found.' });
+        }
+        assertWarehouseScope(principal, stmt.warehouse_id);
+
+        const parentRun = await this.repo.findBillingRunById(tx, stmt.billing_run_id);
+        if (!parentRun || parentRun.status === 'cancelled' || parentRun.status === 'failed') {
+          throw new AppError({
+            statusCode: 409,
+            code: 'CONFLICT',
+            message: `Cannot create adjustment for statement of ${parentRun?.status ?? 'missing'} billing run.`,
+          });
+        }
+
+        if (input.billableEventId) {
+          const evt = await this.repo.findBillableEventById(tx, input.billableEventId);
+          if (!evt) {
+            throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Billable event not found.' });
+          }
+          if (evt.warehouse_id !== stmt.warehouse_id || evt.client_id !== stmt.client_id) {
+            throw new AppError({
+              statusCode: 400,
+              code: 'VALIDATION_ERROR',
+              message: 'Billable event does not belong to the statement warehouse and client.',
+            });
+          }
+        }
 
       const existingIdem = await this.repo.findAdjustmentByIdempotencyKey(
         tx,
@@ -1459,6 +1531,28 @@ export class Wh13Service {
         reason: input.reason,
       });
     });
+    } catch (err) {
+      if ((err as { code?: string })?.code === '23505') {
+        const stmt = await this.repo.findStatementById(this.pool, input.statementId);
+        const existing = stmt
+          ? await this.repo.findAdjustmentByIdempotencyKey(this.pool, stmt.warehouse_id, input.idempotencyKey)
+          : null;
+        if (existing) {
+          if (existing.request_fingerprint !== fingerprint) {
+            throw new AppError({
+              statusCode: 409,
+              code: 'CONFLICT',
+              message: 'Idempotency key already used with a different adjustment payload.',
+            });
+          }
+          adjIdOut = existing.id;
+        } else {
+          throw err;
+        }
+      } else {
+        throw err;
+      }
+    }
 
     const created = await this.repo.findAdjustmentById(this.pool, adjIdOut);
     return mapAdjustment(created!);

@@ -17,7 +17,6 @@ import {
   type PutawayOperator,
   type ReconciliationType,
   type StockState,
-  type Warehouse,
   type Wh06Reconciliation,
 } from '@ops/contracts';
 import {
@@ -41,10 +40,11 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouseFilter } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ClientLookup, WarehouseLookup } from '../../components/EntityLookups.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listLocations, listWarehouses } from '../../services/wh01Client.js';
+import { listLocations } from '../../services/wh01Client.js';
 import { listClients } from '../../services/wh02Client.js';
 import { listProducts } from '../../services/wh03Client.js';
 import { listPutawayOperators } from '../../services/wh05Client.js';
@@ -91,14 +91,17 @@ export function InventoryWorkspacePage() {
   const [activeTab, setActiveTab] = useState<InventoryTab>('balances');
 
   // Reference data
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const { warehouses: allWarehouses, warehouseFilter, setWarehouseFilter } = useSyncedWarehouseFilter();
+  const warehouses = useMemo(
+    () => allWarehouses.filter((w) => canAccessWarehouse(w.id)),
+    [allWarehouses, canAccessWarehouse],
+  );
   const [clients, setClients] = useState<Client[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
   const [operators, setOperators] = useState<PutawayOperator[]>([]);
 
   // Shared Filters
-  const [warehouseFilter, setWarehouseFilter] = useState('');
   const [clientFilter, setClientFilter] = useState('');
   const [stockStateFilter, setStockStateFilter] = useState('');
   const [batchFilter, setBatchFilter] = useState('');
@@ -169,19 +172,10 @@ export function InventoryWorkspacePage() {
 
   const loadReferenceData = useCallback(async () => {
     try {
-      const [whRes, clRes, prodRes] = await Promise.allSettled([
-        listWarehouses({ pageSize: 100 }),
+      const [clRes, prodRes] = await Promise.allSettled([
         listClients({ pageSize: 100 }),
         listProducts({ pageSize: 100 }),
       ]);
-      if (whRes.status === 'fulfilled') {
-        const accessible = whRes.value.items.filter((w) => canAccessWarehouse(w.id));
-        setWarehouses(accessible);
-        if (accessible[0]) {
-          setAdjWhId((prev) => prev || accessible[0]!.id);
-          setCcWhId((prev) => prev || accessible[0]!.id);
-        }
-      }
       if (clRes.status === 'fulfilled') {
         setClients(clRes.value.items);
         if (clRes.value.items[0]) {
@@ -197,7 +191,15 @@ export function InventoryWorkspacePage() {
     } catch {
       // Non-fatal
     }
-  }, [canAccessWarehouse]);
+  }, []);
+
+  useEffect(() => {
+    const defaultWh = warehouseFilter || warehouses[0]?.id || '';
+    if (defaultWh) {
+      setAdjWhId((prev) => prev || defaultWh);
+      setCcWhId((prev) => prev || defaultWh);
+    }
+  }, [warehouseFilter, warehouses]);
 
   useEffect(() => {
     void loadReferenceData();

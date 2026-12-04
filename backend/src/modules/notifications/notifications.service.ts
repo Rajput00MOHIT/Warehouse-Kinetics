@@ -290,17 +290,35 @@ export class NotificationsService {
       body: string;
       payload: Record<string, unknown>;
       event_type: string;
+      status: string;
+      attempts: number;
+      max_attempts: number;
+      client_id: string | null;
     }>(`SELECT * FROM notification_outbox WHERE id = $1`, [outboxId]);
     const row = res.rows[0];
     if (!row) {
       throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Outbox item not found.' });
+    }
+    if (row.status === 'sent') {
+      throw new AppError({
+        statusCode: 409,
+        code: 'CONFLICT',
+        message: 'Notification has already been sent.',
+      });
+    }
+    if (row.attempts >= row.max_attempts) {
+      throw new AppError({
+        statusCode: 409,
+        code: 'CONFLICT',
+        message: 'Notification has reached its maximum retry attempts.',
+      });
     }
     const status = await this.deliverOutboxRow(row.id, row.channel, {
       recipientAddress: row.recipient_address,
       subject: row.subject,
       body: row.body,
       payload: row.payload ?? {},
-      clientId: null,
+      clientId: row.client_id ?? null,
       recipientUserId: row.recipient_user_id,
       eventType: row.event_type,
     });

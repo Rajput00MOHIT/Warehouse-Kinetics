@@ -47,7 +47,7 @@ export function ScanShell({
         if (err instanceof ApiClientError) {
           return {
             ok: false,
-            conflict: err.status === 409 || err.status === 400,
+            conflict: err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429,
             error: err.message,
           };
         }

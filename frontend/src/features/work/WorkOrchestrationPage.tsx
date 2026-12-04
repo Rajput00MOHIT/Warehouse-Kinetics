@@ -4,7 +4,6 @@ import {
   WH07_EXECUTE_ROLES,
   WH07_MANAGE_ROLES,
   type EligibleWorker,
-  type Warehouse,
   type WorkAssignmentHistory,
   type WorkItem,
   type WorkItemStatus,
@@ -29,9 +28,9 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouse } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listWarehouses } from '../../services/wh01Client.js';
 import {
   acceptWorkItem,
   assignWorkItem,
@@ -117,11 +116,10 @@ export function WorkOrchestrationPage() {
   const canManage = WH07_MANAGE_ROLES.some((r) => roles.includes(r));
   const canExecute = WH07_EXECUTE_ROLES.some((r) => roles.includes(r));
 
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const { warehouses, selectedWarehouseId, setSelectedWarehouseId } = useSyncedWarehouse();
   const [reasonModal, setReasonModal] = useState<{ action: 'block' | 'cancel'; item: WorkItem } | null>(null);
   const [reasonInput, setReasonInput] = useState('');
   const [reasonSubmitting, setReasonSubmitting] = useState(false);
-  const [selectedWarehouseId, setSelectedWarehouseId] = useState('');
   const [activeTab, setActiveTab] = useState<ActiveTab>('queue');
   const [summary, setSummary] = useState<WorkSummary | null>(null);
   const [items, setItems] = useState<WorkItem[]>([]);
@@ -144,19 +142,6 @@ export function WorkOrchestrationPage() {
   const [detailHistory, setDetailHistory] = useState<WorkAssignmentHistory[]>([]);
   const [overridePri, setOverridePri] = useState<WorkPriority>('urgent');
   const [overrideReason, setOverrideReason] = useState('');
-
-  const loadWarehouses = useCallback(async () => {
-    try {
-      const res = await listWarehouses({ page: 1, pageSize: 100 });
-      const list = res.items ?? [];
-      setWarehouses(list);
-      if (list.length > 0 && !selectedWarehouseId) {
-        setSelectedWarehouseId(list[0]!.id);
-      }
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Failed to load warehouses.');
-    }
-  }, [selectedWarehouseId]);
 
   const loadData = useCallback(async () => {
     if (!selectedWarehouseId) {
@@ -184,10 +169,6 @@ export function WorkOrchestrationPage() {
       setLoading(false);
     }
   }, [selectedWarehouseId, canExecute, canManage]);
-
-  useEffect(() => {
-    void loadWarehouses();
-  }, [loadWarehouses]);
 
   useEffect(() => {
     void loadData();

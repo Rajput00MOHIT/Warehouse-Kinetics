@@ -11,7 +11,6 @@ import {
   type PickTask,
   type PickTaskPriority,
   type PickTaskStatus,
-  type Warehouse,
 } from '@ops/contracts';
 import {
   Alert,
@@ -32,10 +31,10 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouseFilter } from '../../app/WarehouseContext.js';
 import { OrderLookup } from '../../components/EntityLookups.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listWarehouses } from '../../services/wh01Client.js';
 import {
   claimPickTask,
   listPickExceptions,
@@ -90,7 +89,7 @@ export function PickingWorkspacePage() {
   const canExecute = hasAnyRole(WH09_EXECUTE_ROLES);
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('tasks');
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const { warehouses, warehouseFilter, setWarehouseFilter } = useSyncedWarehouseFilter();
 
   const [tasks, setTasks] = useState<PickTask[]>([]);
   const [tasksPage, setTasksPage] = useState(1);
@@ -99,7 +98,6 @@ export function PickingWorkspacePage() {
   const [tasksLoading, setTasksLoading] = useState(true);
   const [tasksError, setTasksError] = useState<string | null>(null);
 
-  const [warehouseFilter, setWarehouseFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
   const [myTasksOnly, setMyTasksOnly] = useState(false);
@@ -132,14 +130,6 @@ export function PickingWorkspacePage() {
   const [resError, setResError] = useState<string | null>(null);
 
   const [claimingTaskId, setClaimingTaskId] = useState<string | null>(null);
-
-  useEffect(() => {
-    listWarehouses({ page: 1, pageSize: 100 })
-      .then((res) => setWarehouses(res.items))
-      .catch(() => {
-        // Optional lookup; workspace still functions with server-side warehouse scope
-      });
-  }, []);
 
   const loadTasks = useCallback(async () => {
     setTasksLoading(true);

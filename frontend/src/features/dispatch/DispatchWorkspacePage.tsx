@@ -12,7 +12,6 @@ import {
   type DispatchLoadStatus,
   type Shipment,
   type ShipmentStatus,
-  type Warehouse,
 } from '@ops/contracts';
 import {
   Alert,
@@ -33,10 +32,10 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouseFilter } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { OrderLookup } from '../../components/EntityLookups.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listWarehouses } from '../../services/wh01Client.js';
 import {
   cancelDispatchLoad,
   confirmDispatchLoad,
@@ -100,7 +99,7 @@ export function DispatchWorkspacePage() {
   const canExecute = hasAnyRole(WH11_EXECUTE_ROLES);
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('shipments');
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const { warehouses, warehouseFilter, setWarehouseFilter } = useSyncedWarehouseFilter();
 
   const [shipments, setShipments] = useState<Shipment[]>([]);
   const [shipPage, setShipPage] = useState(1);
@@ -109,7 +108,6 @@ export function DispatchWorkspacePage() {
   const [shipLoading, setShipLoading] = useState(true);
   const [shipError, setShipError] = useState<string | null>(null);
 
-  const [warehouseFilter, setWarehouseFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [orderIdFilter, setOrderIdFilter] = useState('');
   const [loadIdFilter, setLoadIdFilter] = useState('');
@@ -164,17 +162,10 @@ export function DispatchWorkspacePage() {
   const [resError, setResError] = useState<string | null>(null);
 
   useEffect(() => {
-    listWarehouses({ page: 1, pageSize: 100 })
-      .then((res) => {
-        setWarehouses(res.items);
-        if (res.items.length > 0 && !loadWhId) {
-          setLoadWhId(res.items[0]!.id);
-        }
-      })
-      .catch(() => {
-        // Optional lookup; server enforces warehouse scope
-      });
-  }, [loadWhId]);
+    if (!loadWhId && (warehouseFilter || warehouses[0])) {
+      setLoadWhId(warehouseFilter || warehouses[0]!.id);
+    }
+  }, [loadWhId, warehouseFilter, warehouses]);
 
   const loadShipments = useCallback(async () => {
     setShipLoading(true);

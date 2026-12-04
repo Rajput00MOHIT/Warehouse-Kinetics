@@ -8,7 +8,6 @@ import {
   type ReplenishmentRecommendation,
   type ReplenishmentStatus,
   type ReplenishmentSummary,
-  type Warehouse,
   type WaveReplenishmentCheck,
 } from '@ops/contracts';
 import {
@@ -28,9 +27,9 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouse } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listWarehouses } from '../../services/wh01Client.js';
 import {
   assignReplenishmentRecommendation,
   cancelReplenishmentRecommendation,
@@ -79,8 +78,7 @@ export function ReplenishmentWorkspacePage() {
   const canManage = WH07_MANAGE_ROLES.some((r) => roles.includes(r));
   const canExecute = WH07_EXECUTE_ROLES.some((r) => roles.includes(r));
 
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [selectedWarehouseId, setSelectedWarehouseId] = useState('');
+  const { warehouses, selectedWarehouseId, setSelectedWarehouseId } = useSyncedWarehouse();
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [summary, setSummary] = useState<ReplenishmentSummary | null>(null);
   const [policies, setPolicies] = useState<ReplenishmentPolicy[]>([]);
@@ -112,19 +110,6 @@ export function ReplenishmentWorkspacePage() {
   const [execNotes, setExecNotes] = useState('');
   const [executing, setExecuting] = useState(false);
 
-  const loadWarehouses = useCallback(async () => {
-    try {
-      const res = await listWarehouses({ page: 1, pageSize: 100 });
-      const items = res.items ?? [];
-      setWarehouses(items);
-      if (items.length > 0 && !selectedWarehouseId) {
-        setSelectedWarehouseId(items[0]!.id);
-      }
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Failed to load warehouses.');
-    }
-  }, [selectedWarehouseId]);
-
   const loadWorkspaceData = useCallback(async () => {
     if (!selectedWarehouseId) {
       setLoading(false);
@@ -147,10 +132,6 @@ export function ReplenishmentWorkspacePage() {
       setLoading(false);
     }
   }, [selectedWarehouseId]);
-
-  useEffect(() => {
-    void loadWarehouses();
-  }, [loadWarehouses]);
 
   useEffect(() => {
     void loadWorkspaceData();

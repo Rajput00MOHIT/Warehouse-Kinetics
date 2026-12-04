@@ -322,6 +322,9 @@ export class FilesService {
     if (isClientOnly) {
       params.push(principal.clientIds ?? []);
       conds.push(`client_id = ANY($${params.length}::uuid[])`);
+    } else if (!principal.hasGlobalWarehouseAccess) {
+      params.push(principal.warehouseIds ?? []);
+      conds.push(`(warehouse_id IS NULL OR warehouse_id = ANY($${params.length}::uuid[]))`);
     }
 
     const res = await pool.query(

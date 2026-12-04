@@ -7,7 +7,6 @@ import {
   type OrderPromiseOverview,
   type OrderReleaseDecision,
   type OrderReleasePolicy,
-  type Warehouse,
 } from '@ops/contracts';
 import {
   Button,
@@ -25,9 +24,9 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouse } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listWarehouses } from '../../services/wh01Client.js';
 import { listClients } from '../../services/wh02Client.js';
 import {
   evaluateAndReleaseOrder,
@@ -40,11 +39,10 @@ import {
 
 export function OrderPromisePage() {
   const { user } = useAuth();
+  const { warehouses, selectedWarehouseId, setSelectedWarehouseId } = useSyncedWarehouse();
   const { pushToast } = useToast();
 
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
-  const [selectedWarehouseId, setSelectedWarehouseId] = useState('');
   const [overview, setOverview] = useState<OrderPromiseOverview | null>(null);
   const [activeTab, setActiveTab] = useState('orders');
   const [loading, setLoading] = useState(true);
@@ -81,22 +79,13 @@ export function OrderPromisePage() {
   useEffect(() => {
     void (async () => {
       try {
-        const [whPage, clPage] = await Promise.all([
-          listWarehouses({ page: 1, pageSize: 100 }),
-          listClients({ page: 1, pageSize: 100 }),
-        ]);
-        setWarehouses(whPage.items);
+        const clPage = await listClients({ page: 1, pageSize: 100 });
         setClients(clPage.items);
-        if (whPage.items[0]) {
-          setSelectedWarehouseId(whPage.items[0].id);
-        } else {
-          setLoading(false);
-        }
         if (clPage.items[0]) {
           setRuleClientId(clPage.items[0].id);
         }
       } catch {
-        setError('Failed to load warehouses or clients.');
+        setError('Failed to load clients.');
         setLoading(false);
       }
     })();

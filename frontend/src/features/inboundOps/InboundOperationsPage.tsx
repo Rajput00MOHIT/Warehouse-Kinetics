@@ -8,7 +8,6 @@ import {
   type InboundQcInspection,
   type QcInspectionType,
   type QcOutcome,
-  type Warehouse,
 } from '@ops/contracts';
 import {
   Button,
@@ -26,10 +25,10 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouse } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ProductLookup } from '../../components/EntityLookups.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listWarehouses } from '../../services/wh01Client.js';
 import {
   closeInboundPallet,
   createInboundContainer,
@@ -46,10 +45,9 @@ import {
 
 export function InboundOperationsPage() {
   const { user } = useAuth();
+  const { warehouses, selectedWarehouseId, setSelectedWarehouseId } = useSyncedWarehouse();
   const { pushToast } = useToast();
 
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [selectedWarehouseId, setSelectedWarehouseId] = useState('');
   const [overview, setOverview] = useState<InboundOpsOverview | null>(null);
   const [containers, setContainers] = useState<InboundContainer[]>([]);
   const [pallets, setPallets] = useState<InboundPallet[]>([]);
@@ -80,27 +78,6 @@ export function InboundOperationsPage() {
   const roles = user?.roles ?? [];
   const canReceive = WH04_RECEIVE_ROLES.some((r) => roles.includes(r));
   const canApprove = WH04_APPROVE_ROLES.some((r) => roles.includes(r));
-
-  useEffect(() => {
-    let active = true;
-    listWarehouses({ page: 1, pageSize: 100 })
-      .then((res) => {
-        if (!active) return;
-        setWarehouses(res.items);
-        const first = res.items[0];
-        if (first && !selectedWarehouseId) {
-          setSelectedWarehouseId(first.id);
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'Failed to load warehouses.');
-        setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [selectedWarehouseId]);
 
   const loadWorkspace = useCallback(async () => {
     if (!selectedWarehouseId) return;

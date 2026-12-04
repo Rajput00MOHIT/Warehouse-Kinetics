@@ -193,7 +193,7 @@ export function registerWh15Routes(
           : undefined,
       apiKeyHeader:
         typeof request.headers['x-api-key'] === 'string' ? request.headers['x-api-key'] : undefined,
-      rawBodyText: JSON.stringify(request.body ?? {}),
+      rawBodyText: request.rawBody ?? JSON.stringify(request.body ?? {}),
       headers: request.headers as Record<string, unknown>,
       body,
       requestId: request.id,

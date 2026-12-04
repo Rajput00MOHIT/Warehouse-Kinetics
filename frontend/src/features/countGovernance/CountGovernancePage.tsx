@@ -7,7 +7,6 @@ import {
   type CountPolicyType,
   type CountTriggerEvent,
   type DualVerification,
-  type Warehouse,
 } from '@ops/contracts';
 import {
   Button,
@@ -25,9 +24,9 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouse } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listWarehouses } from '../../services/wh01Client.js';
 import {
   createCountFreeze,
   createCountPolicy,
@@ -41,10 +40,9 @@ import {
 
 export function CountGovernancePage() {
   const { user } = useAuth();
+  const { warehouses, selectedWarehouseId, setSelectedWarehouseId } = useSyncedWarehouse();
   const { pushToast } = useToast();
 
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [selectedWarehouseId, setSelectedWarehouseId] = useState('');
   const [overview, setOverview] = useState<CountGovernanceOverview | null>(null);
   const [policies, setPolicies] = useState<CountPolicy[]>([]);
   const [freezes, setFreezes] = useState<CountFreeze[]>([]);
@@ -68,27 +66,6 @@ export function CountGovernancePage() {
 
   const roles = user?.roles ?? [];
   const canManage = WH06_MANAGE_ROLES.some((r) => roles.includes(r));
-
-  useEffect(() => {
-    let active = true;
-    listWarehouses({ page: 1, pageSize: 100 })
-      .then((res) => {
-        if (!active) return;
-        setWarehouses(res.items);
-        const first = res.items[0];
-        if (first && !selectedWarehouseId) {
-          setSelectedWarehouseId(first.id);
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'Failed to load warehouses.');
-        setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [selectedWarehouseId]);
 
   const loadWorkspace = useCallback(async () => {
     if (!selectedWarehouseId) return;

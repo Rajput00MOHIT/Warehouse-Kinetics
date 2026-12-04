@@ -9,7 +9,6 @@ import {
   type PutawayPriority,
   type PutawayTask,
   type PutawayTaskStatus,
-  type Warehouse,
 } from '@ops/contracts';
 import {
   Alert,
@@ -29,9 +28,10 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouseFilter } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listLocations, listWarehouses } from '../../services/wh01Client.js';
+import { listLocations } from '../../services/wh01Client.js';
 import { listClients } from '../../services/wh02Client.js';
 import {
   claimPutawayTask,
@@ -65,7 +65,11 @@ export function PutawayWorkspacePage() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('tasks');
 
   // Reference data
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const { warehouses: allWarehouses, warehouseFilter, setWarehouseFilter } = useSyncedWarehouseFilter();
+  const warehouses = useMemo(
+    () => allWarehouses.filter((w) => canAccessWarehouse(w.id)),
+    [allWarehouses, canAccessWarehouse],
+  );
   const [clients, setClients] = useState<Client[]>([]);
 
   // Task queue state
@@ -77,7 +81,6 @@ export function PutawayWorkspacePage() {
   const [tasksError, setTasksError] = useState<string | null>(null);
 
   // Task queue filters (strictly matching PutawayTaskListQuerySchema)
-  const [warehouseFilter, setWarehouseFilter] = useState('');
   const [clientFilter, setClientFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
@@ -114,16 +117,12 @@ export function PutawayWorkspacePage() {
 
   const loadReferenceData = useCallback(async () => {
     try {
-      const [whRes, clRes] = await Promise.all([
-        listWarehouses({ pageSize: 100 }),
-        listClients({ pageSize: 100 }),
-      ]);
-      setWarehouses(whRes.items.filter((w) => canAccessWarehouse(w.id)));
+      const clRes = await listClients({ pageSize: 100 });
       setClients(clRes.items);
     } catch {
       // Non-fatal; primary list calls surface authoritative errors
     }
-  }, [canAccessWarehouse]);
+  }, []);
 
   const loadTasks = useCallback(async () => {
     setTasksLoading(true);

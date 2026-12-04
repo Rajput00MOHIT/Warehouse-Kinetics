@@ -144,7 +144,7 @@ export class Wh10Repository {
       status: string;
       priority: PackTaskPriority;
     }>(
-      `SELECT id, warehouse_id, client_id, status, priority FROM outbound_orders WHERE id = $1`,
+      `SELECT id, warehouse_id, client_id, status, priority FROM outbound_orders WHERE id = $1 FOR UPDATE`,
       [orderId],
     );
     return res.rows[0] ?? null;

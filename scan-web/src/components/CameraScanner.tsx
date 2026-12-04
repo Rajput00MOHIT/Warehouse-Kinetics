@@ -52,6 +52,7 @@ export function CameraScanner({ onScan, onClose }: CameraScannerProps) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     isScanningRef.current = true;
 
     function completeScan(rawValue: string) {
@@ -99,6 +100,17 @@ export function CameraScanner({ onScan, onClose }: CameraScannerProps) {
           },
           audio: false,
         });
+
+        if (cancelled) {
+          stream.getTracks().forEach((track) => {
+            try {
+              track.stop();
+            } catch {
+              // ignore
+            }
+          });
+          return;
+        }
 
         streamRef.current = stream;
         const videoTrack = stream.getVideoTracks()[0];
@@ -187,6 +199,7 @@ export function CameraScanner({ onScan, onClose }: CameraScannerProps) {
     void initCamera();
 
     return () => {
+      cancelled = true;
       isScanningRef.current = false;
       if (animFrameRef.current !== null) {
         cancelAnimationFrame(animFrameRef.current);

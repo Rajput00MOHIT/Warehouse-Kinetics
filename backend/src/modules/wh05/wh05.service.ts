@@ -91,6 +91,7 @@ export class Wh05Service {
       placedBaseQty: number;
       confirmAdvisoryCapacity: boolean;
       requireQuarantine?: boolean;
+      allowQuarantine?: boolean;
     },
   ): Promise<{ advisoryUsed: boolean }> {
     const loc = await this.repo.getDestinationLocation(
@@ -121,7 +122,7 @@ export class Wh05Service {
       });
     }
 
-    if (params.requireQuarantine) {
+    if (params.requireQuarantine || (params.allowQuarantine && loc.location_type === 'quarantine')) {
       if (loc.location_type !== 'quarantine') {
         throw new AppError({
           statusCode: 409,
@@ -167,16 +168,27 @@ export class Wh05Service {
       });
     }
 
-    // WH-01 Capacity enforcement
+    // WH-01 Capacity enforcement (cumulative against existing on-hand at destination)
     if (loc.capacity_enforcement !== 'none') {
+      const curRes = await db.query<{ on_hand: string; on_hand_weight: string }>(
+        `SELECT COALESCE(SUM(ib.on_hand_qty_base), 0)::text AS on_hand,
+                COALESCE(SUM(ib.on_hand_qty_base * COALESCE(p.weight_kg, 0)), 0)::text AS on_hand_weight
+         FROM inventory_balances ib
+         JOIN products p ON p.id = ib.product_id
+         WHERE ib.warehouse_id = $1 AND ib.location_id = $2`,
+        [params.warehouseId, params.locationId],
+      );
+      const currentOnHand = parseFloat(curRes.rows[0]?.on_hand ?? '0');
+      const currentWeight = parseFloat(curRes.rows[0]?.on_hand_weight ?? '0');
+
       const unitExceeded =
         loc.max_units !== null &&
-        loc.unit_of_measure === 'unit' &&
-        params.placedBaseQty > loc.max_units;
+        (loc.unit_of_measure === null || loc.unit_of_measure === 'unit') &&
+        roundQty(currentOnHand + params.placedBaseQty) > loc.max_units;
       const weightExceeded =
         loc.max_weight !== null &&
         params.weightKg !== null &&
-        params.weightKg * params.placedBaseQty >
+        roundQty(currentWeight + params.weightKg * params.placedBaseQty) >
           (typeof loc.max_weight === 'string' ? parseFloat(loc.max_weight) : loc.max_weight);
 
       if (unitExceeded || weightExceeded) {
@@ -705,6 +717,13 @@ export class Wh05Service {
         }
       }
 
+      const qExRes = await tx.query<{ has_q: boolean }>(
+        `SELECT EXISTS(
+           SELECT 1 FROM putaway_exceptions
+           WHERE task_id = $1 AND resolution_status = 'quarantined'
+         ) AS has_q`,
+        [taskId],
+      );
       const { advisoryUsed } = await this.validateDestination(tx, {
         locationId: input.actualLocationId,
         warehouseId: task.warehouseId,
@@ -714,6 +733,7 @@ export class Wh05Service {
         weightKg: ctx.weight_kg !== null ? Number(ctx.weight_kg) : null,
         placedBaseQty,
         confirmAdvisoryCapacity: input.confirmAdvisoryCapacity,
+        allowQuarantine: Boolean(qExRes.rows[0]?.has_q),
       });
 
       const placement = await this.repo.insertPlacement(tx, {
@@ -907,6 +927,14 @@ export class Wh05Service {
       }
       assertWarehouseScope(principal, task.warehouseId);
 
+      if (['completed', 'cancelled'].includes(task.status)) {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: `Cannot resolve exception on terminal task (${task.status}).`,
+        });
+      }
+
       const ex = await this.repo.getExceptionById(tx, exceptionId, taskId);
       if (!ex) {
         throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Putaway exception not found.' });
@@ -955,10 +983,11 @@ export class Wh05Service {
         quarantineLocationId: input.quarantineLocationId,
       });
 
-      // Supervisor shortfall escalation updates adjustment_pending_qty_base ONLY (never reconciled_qty_base or putaway_completed)
+      // Supervisor shortfall escalation updates adjustment_pending_qty_base and releases task to allow placing remaining good units
       if (input.resolutionStatus === 'escalated_to_wh06') {
         await this.repo.updateTask(tx, taskId, task.version, {
           adjustmentPendingQtyBase: roundQty(task.adjustmentPendingQtyBase + ex.affectedQtyBase),
+          status: task.assignedTo ? 'in_progress' : 'pending',
         });
       } else {
         await this.repo.updateTask(tx, taskId, task.version, {

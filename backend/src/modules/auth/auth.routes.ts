@@ -85,6 +85,7 @@ export function registerAuthRoutes(
   pool: DbPool | null,
 ): void {
   const authService = new AuthService(pool);
+  const oidcService = new OidcVerificationService();
 
   app.post('/api/v1/auth/login', async (request, reply) => {
     const body = LoginRequestSchema.parse(request.body);
@@ -161,8 +162,7 @@ export function registerAuthRoutes(
       });
     }
 
-    const oidc = new OidcVerificationService();
-    const claims = await oidc.verifyIdToken(
+    const claims = await oidcService.verifyIdToken(
       body.idToken,
       {
         issuer,

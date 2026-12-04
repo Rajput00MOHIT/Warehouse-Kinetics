@@ -885,6 +885,13 @@ export class Wh11Service {
           message: `Cannot confirm dispatch in status ${shipment.status}.`,
         });
       }
+      if (shipment.load_id) {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: 'Shipment belongs to a load and must be dispatched via the load.',
+        });
+      }
 
       await this.revalidateReadyForDispatch(tx, shipment);
 
@@ -949,6 +956,16 @@ export class Wh11Service {
 
       await tx.query(
         `UPDATE shipment_packages SET is_active = false WHERE shipment_id = $1 AND is_active = true`,
+        [shipment.id],
+      );
+
+      await tx.query(
+        `UPDATE carrier_bookings
+         SET booking_status = 'cancelled',
+             carrier_tracking_status = 'cancelled',
+             updated_at = CURRENT_TIMESTAMP
+         WHERE shipment_id = $1
+           AND booking_status NOT IN ('cancelled', 'failed')`,
         [shipment.id],
       );
 
@@ -1103,30 +1120,39 @@ export class Wh11Service {
         [exc.id, nextStatus, input.resolutionAction, principal.userId, input.resolutionNotes],
       );
 
-      const openExcRes = await tx.query<{ cnt: number }>(
-        `SELECT COUNT(*)::int AS cnt FROM dispatch_exceptions WHERE shipment_id = $1 AND resolution_status = 'open'`,
-        [shipment.id],
-      );
-      if ((openExcRes.rows[0]?.cnt ?? 0) === 0 && shipment.status === 'exception_hold') {
-        if (input.resolutionAction === 'cancel') {
-          await tx.query(
-            `UPDATE shipment_packages SET is_active = false WHERE shipment_id = $1 AND is_active = true`,
-            [shipment.id],
-          );
-          await tx.query(
-            `
-            UPDATE shipments
-            SET status = 'cancelled',
-                cancelled_by = $2,
-                cancelled_at = CURRENT_TIMESTAMP,
-                cancel_reason = $3,
-                version = version + 1,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE id = $1
-            `,
-            [shipment.id, principal.userId, input.resolutionNotes],
-          );
-        } else {
+      if (input.resolutionAction === 'cancel' && shipment.status !== 'cancelled') {
+        await tx.query(
+          `UPDATE shipment_packages SET is_active = false WHERE shipment_id = $1 AND is_active = true`,
+          [shipment.id],
+        );
+        await tx.query(
+          `UPDATE carrier_bookings
+           SET booking_status = 'cancelled',
+               carrier_tracking_status = 'cancelled',
+               updated_at = CURRENT_TIMESTAMP
+           WHERE shipment_id = $1
+             AND booking_status NOT IN ('cancelled', 'failed')`,
+          [shipment.id],
+        );
+        await tx.query(
+          `
+          UPDATE shipments
+          SET status = 'cancelled',
+              cancelled_by = $2,
+              cancelled_at = CURRENT_TIMESTAMP,
+              cancel_reason = $3,
+              version = version + 1,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = $1
+          `,
+          [shipment.id, principal.userId, input.resolutionNotes],
+        );
+      } else {
+        const openExcRes = await tx.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt FROM dispatch_exceptions WHERE shipment_id = $1 AND resolution_status = 'open'`,
+          [shipment.id],
+        );
+        if ((openExcRes.rows[0]?.cnt ?? 0) === 0 && shipment.status === 'exception_hold') {
           const fallbackStatus = shipment.started_at ? 'loading' : 'staged';
           await tx.query(
             `UPDATE shipments SET status = $2, version = version + 1, updated_at = CURRENT_TIMESTAMP WHERE id = $1`,

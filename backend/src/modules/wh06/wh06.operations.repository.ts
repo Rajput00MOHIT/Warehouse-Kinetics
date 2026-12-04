@@ -276,6 +276,11 @@ export class Wh06OperationsRepository {
     transferGroupId: string;
     outLedgerEntryId: string;
     inLedgerEntryId: string;
+    clientId: string;
+    productId: string;
+    locationId: string;
+    batchNumber: string | null;
+    serialNumber: string | null;
     fromState: StockState;
     toState: StockState;
     qtyBase: number;
@@ -284,10 +289,16 @@ export class Wh06OperationsRepository {
       id: string;
       transfer_group_id: string | null;
       movement_type: string;
+      client_id: string;
+      product_id: string;
+      location_id: string;
+      batch_number: string | null;
+      serial_number: string | null;
       stock_state: StockState;
       qty_delta_base: string | number;
     }>(
-      `SELECT id, transfer_group_id, movement_type, stock_state, qty_delta_base
+      `SELECT id, transfer_group_id, movement_type, client_id, product_id, location_id,
+              batch_number, serial_number, stock_state, qty_delta_base
        FROM inventory_ledger_entries
        WHERE warehouse_id = $1 AND idempotency_key IN ($2, $3)`,
       [warehouseId, `${idempotencyKey}:out`, `${idempotencyKey}:in`],
@@ -300,6 +311,11 @@ export class Wh06OperationsRepository {
       transferGroupId: outRow.transfer_group_id,
       outLedgerEntryId: outRow.id,
       inLedgerEntryId: inRow.id,
+      clientId: outRow.client_id,
+      productId: outRow.product_id,
+      locationId: outRow.location_id,
+      batchNumber: outRow.batch_number,
+      serialNumber: outRow.serial_number,
       fromState: outRow.stock_state,
       toState: inRow.stock_state,
       qtyBase: Math.abs(toNum(outRow.qty_delta_base)),

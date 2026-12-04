@@ -104,7 +104,7 @@ export const DualVerificationSchema = z.object({
   sessionId: UuidSchema,
   cycleCountLineId: UuidSchema,
   counterOneId: UuidSchema,
-  counterOneQtyBase: z.number().nonnegative(),
+  counterOneQtyBase: z.number().nonnegative().nullable(),
   counterTwoId: UuidSchema.nullable(),
   counterTwoQtyBase: z.number().nonnegative().nullable(),
   discrepancyDetected: z.boolean(),

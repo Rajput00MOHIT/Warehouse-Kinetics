@@ -50,7 +50,11 @@ import type {
   Warehouse,
 } from '@ops/contracts';
 import { apiFetch, setBearerToken, setCsrfToken } from './apiClient.js';
-import { enqueueOfflineMutation } from './offlineQueue.js';
+import {
+  clearOfflineMutations,
+  enqueueOfflineMutation,
+  setOfflineQueueUser,
+} from './offlineQueue.js';
 
 export class OfflineQueuedError extends Error {
   constructor(message = 'Device is offline. Scan mutation queued for automatic sync.') {
@@ -103,19 +107,26 @@ export async function loginWithCredentials(input: LoginRequest): Promise<AuthSes
   if (data.bearerToken) {
     setBearerToken(data.bearerToken);
   }
+  setOfflineQueueUser(data.user?.id ?? null);
   return data;
 }
 
 export async function fetchCurrentSession(): Promise<AuthSessionData> {
   const data = await apiFetch<AuthSessionData>('/api/v1/auth/me');
   setCsrfToken(data.csrfToken);
+  setOfflineQueueUser(data.user?.id ?? null);
   return data;
 }
 
 export async function logoutSession(): Promise<void> {
-  await apiFetch('/api/v1/auth/logout', { method: 'POST' });
-  setBearerToken(null);
-  setCsrfToken(null);
+  try {
+    await apiFetch('/api/v1/auth/logout', { method: 'POST' });
+  } finally {
+    setBearerToken(null);
+    setCsrfToken(null);
+    clearOfflineMutations();
+    setOfflineQueueUser(null);
+  }
 }
 
 export async function changePassword(input: {

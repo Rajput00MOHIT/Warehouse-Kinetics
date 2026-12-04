@@ -7,7 +7,6 @@ import {
   type CompartmentStatus,
   type PutWall,
   type PutWallCompartment,
-  type Warehouse,
 } from '@ops/contracts';
 import {
   Alert,
@@ -26,10 +25,10 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedWarehouse } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { OrderLookup } from '../../components/EntityLookups.js';
 import { ApiClientError } from '../../services/apiClient.js';
-import { listWarehouses } from '../../services/wh01Client.js';
 import {
   assignToPutWall,
   createCartonType,
@@ -60,8 +59,7 @@ export function ConsolidationWorkspacePage() {
   const canManage = WH10_MANAGE_ROLES.some((r) => roles.includes(r));
   const canExecute = WH10_EXECUTE_ROLES.some((r) => roles.includes(r));
 
-  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [selectedWarehouseId, setSelectedWarehouseId] = useState('');
+  const { warehouses, selectedWarehouseId, setSelectedWarehouseId } = useSyncedWarehouse();
   const [activeTab, setActiveTab] = useState<'putwall' | 'cartonization'>('putwall');
   const [putWalls, setPutWalls] = useState<PutWall[]>([]);
   const [cartonTypes, setCartonTypes] = useState<CartonType[]>([]);
@@ -95,19 +93,6 @@ export function ConsolidationWorkspacePage() {
   const [orderIdForPlan, setOrderIdForPlan] = useState('');
   const [planResult, setPlanResult] = useState<CartonizationPlan | null>(null);
 
-  const loadWarehouses = useCallback(async () => {
-    try {
-      const res = await listWarehouses({ page: 1, pageSize: 100 });
-      const list = res.items ?? [];
-      setWarehouses(list);
-      if (list.length > 0 && !selectedWarehouseId) {
-        setSelectedWarehouseId(list[0]!.id);
-      }
-    } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Failed to load warehouses.');
-    }
-  }, [selectedWarehouseId]);
-
   const loadData = useCallback(async () => {
     if (!selectedWarehouseId) {
       setLoading(false);
@@ -128,10 +113,6 @@ export function ConsolidationWorkspacePage() {
       setLoading(false);
     }
   }, [selectedWarehouseId]);
-
-  useEffect(() => {
-    void loadWarehouses();
-  }, [loadWarehouses]);
 
   useEffect(() => {
     void loadData();

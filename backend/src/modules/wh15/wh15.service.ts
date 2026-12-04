@@ -354,11 +354,12 @@ export class Wh15Service {
 
   async listConnectors(
     principal: RequestPrincipal,
-    query: ListConnectorsQuery,
+    query: ListConnectorsQuery & { clientIds?: string[] },
   ): Promise<{ items: IntegrationConnector[]; total: number }> {
     const warehouseIds = getEffectiveWarehouseIds(principal, query.warehouseId);
     const res = await this.repo.listConnectors({
       warehouseIds,
+      clientIds: query.clientIds,
       status: query.status,
       page: query.page,
       pageSize: query.pageSize,
@@ -386,11 +387,12 @@ export class Wh15Service {
 
   async listOutbox(
     principal: RequestPrincipal,
-    query: ListOutboxQuery,
+    query: ListOutboxQuery & { clientIds?: string[] },
   ): Promise<{ items: IntegrationOutboxItem[]; total: number }> {
     const warehouseIds = getEffectiveWarehouseIds(principal, query.warehouseId);
     const res = await this.repo.listOutbox({
       warehouseIds,
+      clientIds: query.clientIds,
       connectorId: query.connectorId,
       status: query.status,
       page: query.page,
@@ -501,6 +503,7 @@ export class Wh15Service {
       connector.id,
       input.body.externalEventId,
     );
+    let eventId: string;
     if (existing) {
       if (existing.request_fingerprint !== fingerprint) {
         throw new AppError({
@@ -509,25 +512,36 @@ export class Wh15Service {
           message: 'Duplicate externalEventId with mismatched payload fingerprint.',
         });
       }
-      return { status: 'duplicate_ignored', event: mapInboundEvent(existing) };
+      if (existing.processing_status !== 'dead_letter') {
+        return { status: 'duplicate_ignored', event: mapInboundEvent(existing) };
+      }
+      eventId = existing.id;
+      await this.pool.query(
+        `UPDATE integration_inbound_events
+         SET processing_status = 'accepted',
+             error_code = NULL,
+             error_message = NULL
+         WHERE id = $1`,
+        [eventId],
+      );
+    } else {
+      // 4. Persist sanitized inbound event + route to authoritative WH-04 / WH-08 service
+      eventId = randomUUID();
+      await this.repo.insertInboundEvent(this.pool, {
+        id: eventId,
+        connectorId: connector.id,
+        warehouseId: connector.warehouse_id,
+        clientId: input.body.clientId,
+        externalEventId: input.body.externalEventId,
+        eventType: input.body.eventType,
+        requestFingerprint: fingerprint,
+        signatureStatus: 'verified',
+        processingStatus: 'accepted',
+        sanitizedHeaders: sanitizeHeaders(input.headers),
+        payload: input.body as unknown as Record<string, unknown>,
+        correlationId: input.requestId,
+      });
     }
-
-    // 4. Persist sanitized inbound event + route to authoritative WH-04 / WH-08 service
-    const eventId = randomUUID();
-    await this.repo.insertInboundEvent(this.pool, {
-      id: eventId,
-      connectorId: connector.id,
-      warehouseId: connector.warehouse_id,
-      clientId: input.body.clientId,
-      externalEventId: input.body.externalEventId,
-      eventType: input.body.eventType,
-      requestFingerprint: fingerprint,
-      signatureStatus: 'verified',
-      processingStatus: 'accepted',
-      sanitizedHeaders: sanitizeHeaders(input.headers),
-      payload: input.body as unknown as Record<string, unknown>,
-      correlationId: input.requestId,
-    });
 
     const machinePrincipal: RequestPrincipal = {
       userId: connector.created_by,
@@ -636,6 +650,19 @@ export class Wh15Service {
       }
       const started = Date.now();
       const connector = await this.repo.findConnectorById(this.pool, item.connector_id);
+      if (connector?.status === 'paused') {
+        await this.pool.query(
+          `UPDATE integration_outbound_outbox
+           SET status = 'pending',
+               locked_by = NULL,
+               locked_until = NULL,
+               next_attempt_at = CURRENT_TIMESTAMP + INTERVAL '60 seconds',
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = $1 AND locked_by = $2`,
+          [item.id, workerId],
+        );
+        continue;
+      }
       if (!connector || connector.status !== 'active' || !connector.endpoint_url) {
         await withTransaction(this.pool, (tx) =>
           this.repo.recordAttemptAndTransitionOutbox(tx, {
@@ -704,13 +731,21 @@ export class Wh15Service {
           headers['X-WMS-Signature'] = computeHmacSignature(secret, ts, bodyStr);
         }
 
-        const response = await fetch(connector.endpoint_url, {
-          method: 'POST',
-          headers,
-          body: bodyStr,
-          redirect: 'manual',
-          signal: AbortSignal.timeout(timeoutMs),
-        });
+        const leaseTimer = setInterval(() => {
+          void this.repo.renewOutboxLease(this.pool, item.id, workerId).catch(() => {});
+        }, 25_000);
+        let response: Response;
+        try {
+          response = await fetch(connector.endpoint_url, {
+            method: 'POST',
+            headers,
+            body: bodyStr,
+            redirect: 'manual',
+            signal: AbortSignal.timeout(timeoutMs),
+          });
+        } finally {
+          clearInterval(leaseTimer);
+        }
         const durationMs = Date.now() - started;
 
         if (response.ok) {
@@ -797,6 +832,14 @@ export class Wh15Service {
         throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Outbox item not found.' });
       }
       assertWarehouseScope(principal, existing.warehouse_id);
+
+      if (existing.payload_purged_at || existing.payload === null) {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: 'Cannot replay outbox item after its payload has been purged.',
+        });
+      }
 
       const connector = await this.repo.findConnectorById(tx, existing.connector_id);
       if (!connector || connector.status !== 'active') {
