@@ -159,7 +159,7 @@ describe('WH-03 CSV Bulk Import API + Validation + Atomic Commit', () => {
         clientId: clientBId,
         skuCode: 'EXISTING-B',
         name: 'Existing Client B Item',
-        primaryBarcode: { barcodeValue: '8901111111111', barcodeType: 'EAN13' },
+        primaryBarcode: { barcodeValue: '8901111111116', barcodeType: 'EAN13' },
       },
     });
   });
@@ -172,8 +172,8 @@ describe('WH-03 CSV Bulk Import API + Validation + Atomic Commit', () => {
   it('previews valid multi-row grouped CSV with cross-client warning, commits atomically, logs audit, and blocks replay', async () => {
     const csvContent = [
       'clientCode,skuCode,name,baseUom,status,pickingRule,trackBatch,trackExpiry,shelfLifeDays,weightKg,lengthCm,widthCm,heightCm,uomCode,uomMultiplier,barcodeValue,barcodeType,isPrimaryBarcode',
-      'IMP-A,TEA-100,Green Tea 100g,unit,active,FEFO,true,true,365,0.125,10,8,5,unit,,8901111111111,EAN13,true',
-      'IMP-A,TEA-100,,,,,true,true,,,,,,carton,24,18901111111118,GTIN14,true',
+      'IMP-A,TEA-100,Green Tea 100g,unit,active,FEFO,true,true,365,0.125,10,8,5,unit,,8901111111116,EAN13,true',
+      'IMP-A,TEA-100,,,,,true,true,,,,,,carton,24,18901111111113,GTIN14,true',
       'IMP-A,SUGAR-KG,Bulk Sugar,kg,draft,FIFO,false,false,,1.000,,,,kg,,SUGAR-001,CODE128,true',
     ].join('\n');
 
@@ -271,9 +271,9 @@ describe('WH-03 CSV Bulk Import API + Validation + Atomic Commit', () => {
   it('detects intra-file duplicates, DB conflicts between preview and commit, and rolls back atomically', async () => {
     const dupCsv = [
       'skuCode,name,barcodeValue,barcodeType',
-      'DUP-1,Item One,8902222222222,EAN13',
+      'DUP-1,Item One,8902222222227,EAN13',
       'DUP-1,Item One,,',
-      'DUP-2,Item Two,8902222222222,EAN13',
+      'DUP-2,Item Two,8902222222227,EAN13',
     ].join('\n');
 
     const dupPreview = await app.inject({

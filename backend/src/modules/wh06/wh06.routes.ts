@@ -7,6 +7,7 @@ import {
   CreateWh06ReconciliationSchema,
   CycleCountListQuerySchema,
   CycleCountSessionActionSchema,
+  GlobalAvailabilityQuerySchema,
   InventoryBalanceListQuerySchema,
   InventoryLedgerListQuerySchema,
   PendingPostingListQuerySchema,
@@ -54,6 +55,23 @@ function buildPaginationMeta(page: number, pageSize: number, totalItems: number)
 
 export function registerWh06Routes(app: FastifyInstance, pool: DbPool | null): void {
   const service = new Wh06Service(pool);
+
+  app.get(
+    '/api/v1/inventory/availability',
+    { preHandler: requireRole(WH06_READ_ROLES) },
+    async (request) => {
+      const query = GlobalAvailabilityQuerySchema.parse(request.query);
+      const { items, totalItems } = await service.listGlobalAvailability(query, request.principal!);
+      return {
+        success: true,
+        data: {
+          items,
+          pagination: buildPaginationMeta(query.page ?? 1, query.pageSize ?? 25, totalItems),
+        },
+        meta: buildMeta(request),
+      };
+    },
+  );
 
   app.get(
     '/api/v1/inventory/balances',

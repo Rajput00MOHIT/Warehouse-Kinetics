@@ -8,6 +8,8 @@ import {
   CreateZoneSchema,
   LocationListQuerySchema,
   LocationStatusChangeSchema,
+  MultiTierLocationCreateSchema,
+  MultiTierLocationPreviewSchema,
   UpdateLocationSchema,
   UpdateWarehouseSchema,
   UpdateZoneSchema,
@@ -103,6 +105,22 @@ export function registerWh01Routes(app: FastifyInstance, pool: DbPool | null): v
       return {
         success: true,
         data: warehouse,
+        meta: buildMeta(request),
+      };
+    },
+  );
+
+  app.get(
+    '/api/v1/warehouses/:warehouseId/readiness',
+    { preHandler: requireRole(WH01_READ_ROLES) },
+    async (request) => {
+      const { warehouseId } = request.params as { warehouseId: string };
+      const id = UuidSchema.parse(warehouseId);
+      assertWarehouseScope(request.principal!, id);
+      const report = await service.getWarehouseReadiness(id);
+      return {
+        success: true,
+        data: report,
         meta: buildMeta(request),
       };
     },
@@ -330,6 +348,70 @@ export function registerWh01Routes(app: FastifyInstance, pool: DbPool | null): v
         data: result,
         meta: buildMeta(request),
       });
+    },
+  );
+
+  app.post(
+    '/api/v1/warehouses/:warehouseId/locations/multi-tier-preview',
+    { preHandler: requireRole(WH01_WRITE_ROLES) },
+    async (request) => {
+      const { warehouseId } = request.params as { warehouseId: string };
+      const id = UuidSchema.parse(warehouseId);
+      assertWarehouseScope(request.principal!, id);
+      const body = MultiTierLocationPreviewSchema.parse(request.body);
+      const result = await service.previewMultiTierLocations(id, body);
+      return {
+        success: true,
+        data: result,
+        meta: buildMeta(request),
+      };
+    },
+  );
+
+  app.post(
+    '/api/v1/warehouses/:warehouseId/locations/multi-tier',
+    { preHandler: requireRole(WH01_WRITE_ROLES) },
+    async (request, reply) => {
+      const { warehouseId } = request.params as { warehouseId: string };
+      const id = UuidSchema.parse(warehouseId);
+      assertWarehouseScope(request.principal!, id);
+      const body = MultiTierLocationCreateSchema.parse(request.body);
+      const result = await service.createMultiTierLocations(id, body, getActor(request));
+      return reply.status(201).send({
+        success: true,
+        data: result,
+        meta: buildMeta(request),
+      });
+    },
+  );
+
+  app.get(
+    '/api/v1/warehouses/:warehouseId/locations/:locationId/label',
+    { preHandler: requireRole(WH01_READ_ROLES) },
+    async (request) => {
+      const params = request.params as { warehouseId: string; locationId: string };
+      const warehouseId = UuidSchema.parse(params.warehouseId);
+      assertWarehouseScope(request.principal!, warehouseId);
+      const locationId = UuidSchema.parse(params.locationId);
+      const result = await service.getLocationLabelSvg(warehouseId, locationId);
+      return {
+        success: true,
+        data: result,
+        meta: buildMeta(request),
+      };
+    },
+  );
+
+  app.get(
+    '/api/v1/warehouses/:warehouseId/locations/:locationId/label.svg',
+    { preHandler: requireRole(WH01_READ_ROLES) },
+    async (request, reply) => {
+      const params = request.params as { warehouseId: string; locationId: string };
+      const warehouseId = UuidSchema.parse(params.warehouseId);
+      assertWarehouseScope(request.principal!, warehouseId);
+      const locationId = UuidSchema.parse(params.locationId);
+      const { svgMarkup } = await service.getLocationLabelSvg(warehouseId, locationId);
+      return reply.type('image/svg+xml; charset=utf-8').send(svgMarkup);
     },
   );
 

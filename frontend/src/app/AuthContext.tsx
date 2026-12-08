@@ -21,7 +21,7 @@ export interface AuthContextValue {
   status: AuthStatus;
   user: AuthUser | null;
   errorMessage: string | null;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, totpCode?: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshSession: () => Promise<void>;
   hasAnyRole: (allowedRoles: readonly Role[]) => boolean;
@@ -72,9 +72,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => setUnauthorizedHandler(null);
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string, totpCode?: string) => {
     setErrorMessage(null);
-    const session = await loginWithCredentials({ email, password });
+    const session = await loginWithCredentials({
+      email,
+      password,
+      ...(totpCode ? { totpCode } : {}),
+    });
     setUser(session.user);
     setStatus('authenticated');
   }, []);

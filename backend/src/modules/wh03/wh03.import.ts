@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { validateBarcodeFormat } from './wh03.barcode.utils.js';
 import {
   BarcodeTypeSchema,
   CreateProductBarcodeSchema,
@@ -14,8 +15,12 @@ import {
   type CreateProductInput,
   type CreateProductUomInput,
   type ProductBaseUom,
+  type ProductDetail,
+  type ProductImportClientSummary,
   type ProductImportCommitResult,
+  type ProductImportFieldChange,
   type ProductImportIssue,
+  type ProductImportMode,
   type ProductImportPreviewResult,
   type ProductImportRowResult,
   type ProductUomCode,
@@ -36,11 +41,21 @@ import type { Wh03Repository } from './wh03.repository.js';
 interface PlannedProductGroup {
   clientId: string;
   clientCode: string;
+  clientName: string;
   skuCode: string;
   firstRowNumber: number;
+  rawValues: ParsedCsvRow['values'];
   product: CreateProductInput;
   uoms: CreateProductUomInput[];
   barcodes: Array<CreateProductBarcodeInput & { resolvedUomCode: ProductUomCode }>;
+  existingProduct?: ProductDetail;
+  action: 'create' | 'update' | 'unchanged';
+  fieldChanges: ProductImportFieldChange[];
+  updatePayload?: Parameters<Wh03Repository['updateProduct']>[2];
+  newUoms: CreateProductUomInput[];
+  newBarcodes: Array<
+    CreateProductBarcodeInput & { resolvedUomCode: ProductUomCode; replaceExistingPrimary: boolean }
+  >;
 }
 
 export interface EvaluatedImportPlan {
@@ -50,9 +65,17 @@ export interface EvaluatedImportPlan {
   hasPermissionError: boolean;
 }
 
-export function computeImportPreviewHash(csvContent: string, clientId?: string): string {
+export function computeImportPreviewHash(
+  csvContent: string,
+  clientId?: string,
+  mode: ProductImportMode = 'create_only',
+  columnMapping?: Record<string, string>,
+): string {
+  const mappingPart = columnMapping
+    ? JSON.stringify(Object.entries(columnMapping).sort(([a], [b]) => a.localeCompare(b)))
+    : '';
   return createHash('sha256')
-    .update(`${clientId ?? ''}\n${csvContent}`, 'utf8')
+    .update(`${mode}\n${clientId ?? ''}\n${mappingPart}\n${csvContent}`, 'utf8')
     .digest('hex');
 }
 
@@ -67,9 +90,15 @@ function normalizeBarcode(value: string, barcodeType?: BarcodeType): string {
 export async function evaluateProductImport(
   db: SqlQueryable,
   repo: Wh03Repository,
-  params: { clientId?: string | undefined; csvContent: string },
+  params: {
+    clientId?: string | undefined;
+    mode?: ProductImportMode | undefined;
+    columnMapping?: Record<string, string> | undefined;
+    csvContent: string;
+  },
   principal: RequestPrincipal,
 ): Promise<EvaluatedImportPlan> {
+  const mode: ProductImportMode = params.mode ?? 'create_only';
   if (!principal.hasGlobalWarehouseAccess && principal.warehouseIds.length === 0) {
     throw new AppError({
       statusCode: 403,
@@ -78,7 +107,12 @@ export async function evaluateProductImport(
     });
   }
 
-  const previewHash = computeImportPreviewHash(params.csvContent, params.clientId);
+  const previewHash = computeImportPreviewHash(
+    params.csvContent,
+    params.clientId,
+    mode,
+    params.columnMapping,
+  );
 
   let explicitClient: { id: string; code: string; displayName: string; status: string } | null =
     null;
@@ -112,7 +146,12 @@ export async function evaluateProductImport(
 
   let parsed;
   try {
-    parsed = parseProductImportCsv(params.csvContent, Boolean(params.clientId));
+    parsed = parseProductImportCsv(
+      params.csvContent,
+      Boolean(params.clientId),
+      params.columnMapping,
+      mode !== 'create_and_update',
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Malformed CSV syntax.';
     if (msg.includes('exceeding the maximum')) {
@@ -321,7 +360,7 @@ export async function evaluateProductImport(
 
     if (!existingGroup) {
       // First row for this SKU: must define valid product
-      if (!v.name) {
+      if (!v.name && mode !== 'create_and_update') {
         pushRowError(rowResult, 'name', 'REQUIRED_FIELD', 'name is required for a new SKU.');
       }
 
@@ -441,7 +480,7 @@ export async function evaluateProductImport(
           clientId: resolvedClient.id,
           skuCode: rawSku,
           clientSku: v.clientSku ?? null,
-          name: v.name,
+          name: v.name ?? (mode === 'create_and_update' ? '__EXISTING_PRODUCT__' : ''),
           description: v.description ?? null,
           category: v.category ?? null,
           baseUom: baseUomParsed.success ? baseUomParsed.data : 'unit',
@@ -473,11 +512,17 @@ export async function evaluateProductImport(
           const group: PlannedProductGroup = {
             clientId: resolvedClient.id,
             clientCode: resolvedClient.code,
+            clientName: resolvedClient.displayName,
             skuCode: rawSku,
             firstRowNumber: row.rowNumber,
+            rawValues: v,
             product: candidate.data,
             uoms: [],
             barcodes: [],
+            action: 'create',
+            fieldChanges: [],
+            newUoms: [],
+            newBarcodes: [],
           };
           groupsMap.set(groupKey, group);
           validateRowUomAndBarcode(
@@ -532,8 +577,8 @@ export async function evaluateProductImport(
     rowResults.push(rowResult);
   }
 
-  // Database conflict & cross-client warning checks
-  const existingSkuKeys = await repo.findExistingSkus(
+  // Database conflict, upsert diffing & cross-client warning checks
+  const existingProductsMap = await repo.getExistingProductsForImport(
     db,
     [...candidateClientIds],
     [...candidateSkus],
@@ -550,25 +595,160 @@ export async function evaluateProductImport(
     existingBarcodeClientsMap.get(eb.barcodeValue)!.add(eb.clientCode);
   }
 
+  const rowResultByRowNum = new Map<number, ProductImportRowResult>();
+  for (const rr of rowResults) {
+    rowResultByRowNum.set(rr.rowNumber, rr);
+  }
+
+  for (const group of groupsMap.values()) {
+    const existing = existingProductsMap.get(`${group.clientId}:${group.skuCode}`);
+    const firstRowResult = rowResultByRowNum.get(group.firstRowNumber);
+
+    if (existing) {
+      group.existingProduct = existing;
+      if (mode === 'create_only') {
+        hasDbConflict = true;
+        if (firstRowResult) {
+          firstRowResult.action = 'skip';
+          pushRowError(
+            firstRowResult,
+            'skuCode',
+            'EXISTING_SKU_CONFLICT',
+            `SKU "${group.skuCode}" already exists for client "${group.clientCode}".`,
+          );
+        }
+      } else {
+        // Mode B: create_and_update
+        const rv = group.rawValues;
+        if (rv.baseUom && rv.baseUom.toLowerCase() !== existing.baseUom && firstRowResult) {
+          pushRowError(
+            firstRowResult,
+            'baseUom',
+            'IMMUTABLE_BASE_UOM',
+            `Cannot change baseUom from "${existing.baseUom}" to "${rv.baseUom}" on existing SKU "${group.skuCode}".`,
+          );
+        }
+
+        const mergedPayload: Parameters<Wh03Repository['updateProduct']>[2] = {
+          clientSku: rv.clientSku ? (group.product.clientSku ?? null) : existing.clientSku,
+          name: rv.name ? group.product.name : existing.name,
+          description: rv.description ? (group.product.description ?? null) : existing.description,
+          category: rv.category ? (group.product.category ?? null) : existing.category,
+          environmentType: rv.environmentType ? group.product.environmentType : existing.environmentType,
+          hazardClass: rv.hazardClass ? group.product.hazardClass : existing.hazardClass,
+          pickingRule: rv.pickingRule ? group.product.pickingRule : existing.pickingRule,
+          trackBatch: rv.trackBatch ? group.product.trackBatch : existing.trackBatch,
+          trackSerial: rv.trackSerial ? group.product.trackSerial : existing.trackSerial,
+          trackExpiry: rv.trackExpiry ? group.product.trackExpiry : existing.trackExpiry,
+          shelfLifeDays: rv.shelfLifeDays ? (group.product.shelfLifeDays ?? null) : existing.shelfLifeDays,
+          minRemainingShelfLifeDays: rv.minRemainingShelfLifeDays
+            ? (group.product.minRemainingShelfLifeDays ?? null)
+            : existing.minRemainingShelfLifeDays,
+          weightKg: rv.weightKg ? (group.product.weightKg ?? null) : existing.weightKg,
+          lengthCm: rv.lengthCm ? (group.product.lengthCm ?? null) : existing.lengthCm,
+          widthCm: rv.widthCm ? (group.product.widthCm ?? null) : existing.widthCm,
+          heightCm: rv.heightCm ? (group.product.heightCm ?? null) : existing.heightCm,
+        };
+
+        const changes: ProductImportFieldChange[] = [];
+        const diffField = (field: string, oldVal: unknown, newVal: unknown) => {
+          const o = oldVal === null || oldVal === undefined ? null : String(oldVal);
+          const n = newVal === null || newVal === undefined ? null : String(newVal);
+          if (o !== n) {
+            changes.push({ field, from: o, to: n });
+          }
+        };
+        diffField('clientSku', existing.clientSku, mergedPayload.clientSku);
+        diffField('name', existing.name, mergedPayload.name);
+        diffField('description', existing.description, mergedPayload.description);
+        diffField('category', existing.category, mergedPayload.category);
+        diffField('environmentType', existing.environmentType, mergedPayload.environmentType);
+        diffField('hazardClass', existing.hazardClass, mergedPayload.hazardClass);
+        diffField('pickingRule', existing.pickingRule, mergedPayload.pickingRule);
+        diffField('trackBatch', existing.trackBatch, mergedPayload.trackBatch);
+        diffField('trackSerial', existing.trackSerial, mergedPayload.trackSerial);
+        diffField('trackExpiry', existing.trackExpiry, mergedPayload.trackExpiry);
+        diffField('shelfLifeDays', existing.shelfLifeDays, mergedPayload.shelfLifeDays);
+        diffField(
+          'minRemainingShelfLifeDays',
+          existing.minRemainingShelfLifeDays,
+          mergedPayload.minRemainingShelfLifeDays,
+        );
+        diffField('weightKg', existing.weightKg, mergedPayload.weightKg);
+        diffField('lengthCm', existing.lengthCm, mergedPayload.lengthCm);
+        diffField('widthCm', existing.widthCm, mergedPayload.widthCm);
+        diffField('heightCm', existing.heightCm, mergedPayload.heightCm);
+
+        group.updatePayload = mergedPayload;
+        group.fieldChanges = changes;
+
+        const existingUomSet = new Set(existing.uoms.map((u) => u.uomCode));
+        for (const uom of group.uoms) {
+          if (!existingUomSet.has(uom.uomCode)) {
+            group.newUoms.push(uom);
+          }
+        }
+
+        const existingBcMap = new Map(existing.barcodes.map((b) => [b.barcodeValue, b]));
+        for (const bc of group.barcodes) {
+          const onThisProduct = existingBcMap.get(bc.barcodeValue);
+          if (onThisProduct) {
+            if (
+              (onThisProduct.uomCode !== bc.resolvedUomCode ||
+                onThisProduct.barcodeType !== bc.barcodeType) &&
+              firstRowResult
+            ) {
+              hasDbConflict = true;
+              pushRowError(
+                firstRowResult,
+                'barcodeValue',
+                'EXISTING_BARCODE_CONFLICT',
+                `Barcode "${bc.barcodeValue}" already exists on SKU "${group.skuCode}" with UOM "${onThisProduct.uomCode}" (${onThisProduct.barcodeType}).`,
+              );
+            }
+          } else {
+            const replaceExistingPrimary =
+              bc.isPrimary &&
+              existing.barcodes.some((eb) => eb.uomCode === bc.resolvedUomCode && eb.isPrimary);
+            group.newBarcodes.push({ ...bc, replaceExistingPrimary });
+          }
+        }
+
+        group.action =
+          changes.length > 0 || group.newUoms.length > 0 || group.newBarcodes.length > 0
+            ? 'update'
+            : 'unchanged';
+
+        if (firstRowResult) {
+          firstRowResult.action = group.action;
+          firstRowResult.fieldChanges = changes;
+        }
+      }
+    } else {
+      if (!group.rawValues.name && firstRowResult) {
+        pushRowError(firstRowResult, 'name', 'REQUIRED_FIELD', 'name is required for a new SKU.');
+      }
+      group.action = 'create';
+      group.newUoms = group.uoms;
+      group.newBarcodes = group.barcodes.map((b) => ({ ...b, replaceExistingPrimary: false }));
+      if (firstRowResult) {
+        firstRowResult.action = 'create';
+      }
+    }
+  }
+
   for (const rowResult of rowResults) {
-    if (!rowResult.skuCode || !rowResult.clientCode) continue;
+    if (!rowResult.skuCode || !rowResult.clientCode) {
+      rowResult.action = 'error';
+      continue;
+    }
     const clientId =
       explicitClient?.code === rowResult.clientCode
         ? explicitClient.id
         : clientMap.get(rowResult.clientCode)?.id;
-    if (!clientId) continue;
-
-    if (existingSkuKeys.has(`${clientId}:${rowResult.skuCode}`)) {
-      const group = groupsMap.get(`${clientId}:${rowResult.skuCode}`);
-      if (group && group.firstRowNumber === rowResult.rowNumber) {
-        hasDbConflict = true;
-        pushRowError(
-          rowResult,
-          'skuCode',
-          'EXISTING_SKU_CONFLICT',
-          `SKU "${rowResult.skuCode}" already exists for client "${rowResult.clientCode}".`,
-        );
-      }
+    if (!clientId) {
+      rowResult.action = 'error';
+      continue;
     }
 
     const rawRow = parsed.rows[rowResult.rowNumber - 1]!;
@@ -580,7 +760,7 @@ export async function evaluateProductImport(
       const normBc = normalizeBarcode(bcRaw, bcType?.success ? bcType.data : undefined);
 
       const dbSameClient = existingBarcodeByClient.get(`${clientId}:${normBc}`);
-      if (dbSameClient) {
+      if (dbSameClient && (mode === 'create_only' || dbSameClient.skuCode !== rowResult.skuCode)) {
         hasDbConflict = true;
         pushRowError(
           rowResult,
@@ -610,6 +790,65 @@ export async function evaluateProductImport(
         );
       }
     }
+
+    if (rowResult.status === 'invalid' && !rowResult.action) {
+      rowResult.action = 'error';
+    }
+  }
+
+  // Group preview summary by client
+  const clientSummaryMap = new Map<string, ProductImportClientSummary>();
+  const ensureClientSummary = (code: string | null): ProductImportClientSummary => {
+    const key = code ?? '__UNRESOLVED__';
+    let summary = clientSummaryMap.get(key);
+    if (!summary) {
+      const matched =
+        explicitClient && explicitClient.code === code
+          ? explicitClient
+          : code
+            ? clientMap.get(code)
+            : undefined;
+      summary = {
+        clientId: matched?.id ?? null,
+        clientCode: code ?? 'UNRESOLVED',
+        clientName: matched?.displayName ?? (code ? code : 'Unresolved / Missing Client'),
+        totalRows: 0,
+        totalProducts: 0,
+        newProducts: 0,
+        existingProducts: 0,
+        updatedProducts: 0,
+        unchangedProducts: 0,
+        skippedProducts: 0,
+        errorCount: 0,
+        warningCount: 0,
+      };
+      clientSummaryMap.set(key, summary);
+    }
+    return summary;
+  };
+
+  for (const rr of rowResults) {
+    const s = ensureClientSummary(rr.clientCode);
+    s.totalRows += 1;
+    s.errorCount += rr.errors.length;
+    s.warningCount += rr.warnings.length;
+  }
+
+  for (const group of groupsMap.values()) {
+    const s = ensureClientSummary(group.clientCode);
+    s.totalProducts += 1;
+    if (group.existingProduct) {
+      s.existingProducts += 1;
+      if (mode === 'create_only') {
+        s.skippedProducts += 1;
+      } else if (group.action === 'update') {
+        s.updatedProducts += 1;
+      } else {
+        s.unchangedProducts += 1;
+      }
+    } else {
+      s.newProducts += 1;
+    }
   }
 
   const validRows = rowResults.filter((r) => r.status === 'valid').length;
@@ -619,12 +858,16 @@ export async function evaluateProductImport(
   return {
     preview: {
       previewHash,
+      mode,
       eligibleForCommit,
       totalRows: rowResults.length,
       validRows,
       invalidRows,
       warningCount: allWarnings.length,
       productCount: groupsMap.size,
+      clientSummaries: [...clientSummaryMap.values()].sort((a, b) =>
+        a.clientCode.localeCompare(b.clientCode),
+      ),
       rows: rowResults,
       errors: allErrors,
       warnings: allWarnings,
@@ -795,6 +1038,17 @@ function validateRowUomAndBarcode(
       return;
     }
 
+    const formatError = validateBarcodeFormat(normBc, bcTypeParsed.data);
+    if (formatError) {
+      pushRowError(
+        rowResult,
+        'barcodeValue',
+        'VALIDATION_ERROR',
+        formatError,
+      );
+      return;
+    }
+
     const clientBcKey = `${group.clientId}:${normBc}`;
     const prevRow = seenFileBarcodesByClient.get(clientBcKey);
     if (prevRow !== undefined) {
@@ -844,12 +1098,63 @@ export async function executeAtomicProductImport(
   actor: AuditActorContext,
 ): Promise<ProductImportCommitResult> {
   const productIds: string[] = [];
+  let productsCreated = 0;
+  let productsUpdated = 0;
+  let productsUnchanged = 0;
   let uomsCreated = 0;
   let barcodesCreated = 0;
   const clientIds = new Set<string>();
 
   for (const group of plan.groups) {
     clientIds.add(group.clientId);
+
+    if (group.action === 'unchanged') {
+      productsUnchanged += 1;
+      if (group.existingProduct) {
+        productIds.push(group.existingProduct.id);
+      }
+      continue;
+    }
+
+    if (group.action === 'update' && group.existingProduct) {
+      const existing = group.existingProduct;
+      if (group.fieldChanges.length > 0 && group.updatePayload) {
+        await repo.updateProduct(tx, existing.id, group.updatePayload);
+      }
+      productsUpdated += 1;
+      productIds.push(existing.id);
+
+      for (const uom of group.newUoms) {
+        await repo.insertProductUom(tx, {
+          productId: existing.id,
+          uomCode: uom.uomCode,
+          baseQuantityMultiplier: uom.baseQuantityMultiplier,
+          weightKg: uom.weightKg ?? null,
+          lengthCm: uom.lengthCm ?? null,
+          widthCm: uom.widthCm ?? null,
+          heightCm: uom.heightCm ?? null,
+          isBase: false,
+        });
+        uomsCreated += 1;
+      }
+
+      for (const bc of group.newBarcodes) {
+        if (bc.replaceExistingPrimary) {
+          await repo.clearPrimaryBarcodeForUom(tx, existing.id, bc.resolvedUomCode);
+        }
+        await repo.insertProductBarcode(tx, {
+          productId: existing.id,
+          clientId: existing.clientId,
+          uomCode: bc.resolvedUomCode,
+          barcodeValue: bc.barcodeValue,
+          barcodeType: bc.barcodeType,
+          isPrimary: bc.isPrimary,
+        });
+        barcodesCreated += 1;
+      }
+      continue;
+    }
+
     const created = await repo.insertProduct(tx, {
       clientId: group.product.clientId,
       skuCode: group.product.skuCode,
@@ -872,6 +1177,7 @@ export async function executeAtomicProductImport(
       widthCm: group.product.widthCm ?? null,
       heightCm: group.product.heightCm ?? null,
     });
+    productsCreated += 1;
     productIds.push(created.id);
 
     await repo.insertProductUom(tx, {
@@ -925,8 +1231,11 @@ export async function executeAtomicProductImport(
     previousValue: null,
     newValue: {
       importRef: previewHash,
+      mode: plan.preview.mode ?? 'create_only',
       clientIds: [...clientIds],
-      productsCreated: productIds.length,
+      productsCreated,
+      productsUpdated,
+      productsUnchanged,
       uomsCreated,
       barcodesCreated,
       totalRows: plan.preview.totalRows,
@@ -936,7 +1245,10 @@ export async function executeAtomicProductImport(
 
   return {
     importRef: previewHash,
-    productsCreated: productIds.length,
+    mode: plan.preview.mode ?? 'create_only',
+    productsCreated,
+    productsUpdated,
+    productsUnchanged,
     uomsCreated,
     barcodesCreated,
     warningCount: plan.preview.warningCount,

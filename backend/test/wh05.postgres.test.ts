@@ -30,10 +30,13 @@ describe.skipIf(!hasLiveDb)('WH-05 Live PostgreSQL Migration 0009, Triggers & Co
     });
 
     const users = await pool.query<{ id: string; email: string }>(
-      `SELECT id, email FROM users WHERE email IN ('admin@ops.local', 'receiver@ops.local')`,
+      `SELECT id, email FROM users ORDER BY created_at ASC`,
     );
     adminUserId = users.rows.find((u) => u.email === 'admin@ops.local')?.id ?? users.rows[0]!.id;
-    opUserId = users.rows.find((u) => u.email === 'receiver@ops.local')?.id ?? adminUserId;
+    opUserId =
+      users.rows.find((u) => u.email === 'receiver@ops.local')?.id ??
+      users.rows.find((u) => u.id !== adminUserId)?.id ??
+      adminUserId;
     const h = { 'x-actor-id': adminUserId, 'x-actor-role': 'warehouse_admin' };
 
     const whRes = await app.inject({

@@ -11,6 +11,7 @@ import {
   UuidSchema,
   WH15_MANAGE_ROLES,
   WH15_READ_ROLES,
+  WMS_EVENT_CATALOG,
 } from '@ops/contracts';
 import type { AppConfig } from '../../config/env.js';
 import type { DbPool } from '../../db/connection.js';
@@ -51,6 +52,16 @@ export function registerWh15Routes(
   pool: DbPool | null,
 ): void {
   const service = new Wh15Service(pool!, config);
+
+  app.get(
+    '/api/v1/integrations/event-catalog',
+    { preHandler: requireRole(WH15_READ_ROLES) },
+    async (request) => ({
+      success: true,
+      data: WMS_EVENT_CATALOG,
+      meta: buildMeta(request),
+    }),
+  );
 
   app.get(
     '/api/v1/integrations/connectors',

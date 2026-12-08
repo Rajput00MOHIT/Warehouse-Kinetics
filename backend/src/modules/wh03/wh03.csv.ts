@@ -116,7 +116,12 @@ export function parseCsvMatrix(rawCsv: string): string[][] {
   return rows;
 }
 
-export function parseProductImportCsv(rawCsv: string, hasExplicitClientId: boolean): CsvParseResult {
+export function parseProductImportCsv(
+  rawCsv: string,
+  hasExplicitClientId: boolean,
+  columnMapping?: Record<string, string>,
+  requireNameHeader = true,
+): CsvParseResult {
   const matrix = parseCsvMatrix(rawCsv);
   if (matrix.length === 0) {
     return {
@@ -128,29 +133,53 @@ export function parseProductImportCsv(rawCsv: string, hasExplicitClientId: boole
 
   const rawHeaders = matrix[0]!.map((h) => h.trim());
   const headerErrors: string[] = [];
-  const seenHeaders = new Set<string>();
+  const seenTargets = new Set<string>();
+  const resolvedHeaders: Array<ProductImportHeader | null> = [];
 
   for (const h of rawHeaders) {
     if (!h) {
       headerErrors.push('CSV contains an empty column header.');
+      resolvedHeaders.push(null);
       continue;
     }
-    if (!ALLOWED_HEADER_SET.has(h)) {
-      headerErrors.push(`Unsupported CSV column header: "${h}".`);
+
+    let target: string | null = h;
+    if (columnMapping) {
+      const mapped = columnMapping[h];
+      if (mapped === '__IGNORE__' || mapped === undefined) {
+        // If columnMapping is provided, allow unmapped extra columns to be skipped unless exact match
+        target = mapped === undefined && ALLOWED_HEADER_SET.has(h) ? h : null;
+      } else {
+        target = mapped.trim();
+      }
     }
-    if (seenHeaders.has(h)) {
-      headerErrors.push(`Duplicate CSV column header: "${h}".`);
+
+    if (target === null) {
+      resolvedHeaders.push(null);
+      continue;
     }
-    seenHeaders.add(h);
+
+    if (!ALLOWED_HEADER_SET.has(target)) {
+      headerErrors.push(`Unsupported CSV column header: "${target}".`);
+      resolvedHeaders.push(null);
+      continue;
+    }
+    if (seenTargets.has(target)) {
+      headerErrors.push(`Duplicate CSV column header: "${target}".`);
+      resolvedHeaders.push(null);
+      continue;
+    }
+    seenTargets.add(target);
+    resolvedHeaders.push(target as ProductImportHeader);
   }
 
-  if (!seenHeaders.has('skuCode')) {
+  if (!seenTargets.has('skuCode')) {
     headerErrors.push('Required CSV column header "skuCode" is missing.');
   }
-  if (!seenHeaders.has('name')) {
+  if (requireNameHeader && !seenTargets.has('name')) {
     headerErrors.push('Required CSV column header "name" is missing.');
   }
-  if (!hasExplicitClientId && !seenHeaders.has('clientCode')) {
+  if (!hasExplicitClientId && !seenTargets.has('clientCode')) {
     headerErrors.push(
       'CSV column header "clientCode" is required when clientId is not provided in the request.',
     );
@@ -165,40 +194,42 @@ export function parseProductImportCsv(rawCsv: string, hasExplicitClientId: boole
     );
   }
 
+  const activeHeaders = resolvedHeaders.filter((h): h is ProductImportHeader => h !== null);
   if (headerErrors.length > 0) {
     return {
-      headers: rawHeaders as ProductImportHeader[],
+      headers: activeHeaders,
       rows: [],
       headerErrors,
     };
   }
 
-  const headers = rawHeaders as ProductImportHeader[];
   const rows: ParsedCsvRow[] = [];
 
   for (let i = 0; i < dataMatrix.length; i += 1) {
     const cells = dataMatrix[i]!;
-    if (cells.length !== headers.length) {
+    if (cells.length !== rawHeaders.length) {
       return {
-        headers,
+        headers: activeHeaders,
         rows: [],
         headerErrors: [
-          `Row ${i + 1} has ${cells.length} columns, expected ${headers.length} columns.`,
+          `Row ${i + 1} has ${cells.length} columns, expected ${rawHeaders.length} columns.`,
         ],
       };
     }
 
     const values: Partial<Record<ProductImportHeader, string>> = {};
-    for (let c = 0; c < headers.length; c += 1) {
+    for (let c = 0; c < rawHeaders.length; c += 1) {
+      const target = resolvedHeaders[c];
+      if (!target) continue;
       const trimmed = cells[c]!.trim();
       if (trimmed.length > 0) {
-        values[headers[c]!] = trimmed;
+        values[target] = trimmed;
       }
     }
     rows.push({ rowNumber: i + 1, values });
   }
 
-  return { headers, rows, headerErrors: [] };
+  return { headers: activeHeaders, rows, headerErrors: [] };
 }
 
 export function parseCsvBoolean(raw: string | undefined, defaultValue: boolean): boolean | null {

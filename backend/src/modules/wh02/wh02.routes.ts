@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
+  AmendContractSchema,
   AuditLogListQuerySchema,
   ClientListQuerySchema,
   ClientStatusChangeSchema,
@@ -75,8 +76,18 @@ export function registerWh02Routes(app: FastifyInstance, pool: DbPool | null): v
     { preHandler: requireRole(WH02_READ_ROLES) },
     async (request) => {
       const { clientId } = request.params as { clientId: string };
-      const client = await service.getClient(UuidSchema.parse(clientId));
+      const client = await service.getClient(UuidSchema.parse(clientId), request.principal);
       return { success: true, data: client, meta: buildMeta(request) };
+    },
+  );
+
+  app.get(
+    '/api/v1/clients/:clientId/readiness',
+    { preHandler: requireRole(WH02_READ_ROLES) },
+    async (request) => {
+      const { clientId } = request.params as { clientId: string };
+      const report = await service.getClientReadiness(UuidSchema.parse(clientId), request.principal);
+      return { success: true, data: report, meta: buildMeta(request) };
     },
   );
 
@@ -160,6 +171,25 @@ export function registerWh02Routes(app: FastifyInstance, pool: DbPool | null): v
         getActor(request),
       );
       return reply.status(201).send({ success: true, data: allocation, meta: buildMeta(request) });
+    },
+  );
+
+  app.post(
+    '/api/v1/clients/:clientId/allocations/:warehouseId/deactivate',
+    { preHandler: requireRole(WH02_WRITE_ROLES) },
+    async (request) => {
+      const params = request.params as { clientId: string; warehouseId: string };
+      const warehouseId = UuidSchema.parse(params.warehouseId);
+      assertWarehouseScope(request.principal!, warehouseId);
+      const body = ContractReasonSchema.parse(request.body);
+      const updated = await service.deactivateAllocation(
+        UuidSchema.parse(params.clientId),
+        warehouseId,
+        body.reason,
+        getActor(request),
+        request.principal,
+      );
+      return { success: true, data: updated, meta: buildMeta(request) };
     },
   );
 
@@ -267,6 +297,23 @@ export function registerWh02Routes(app: FastifyInstance, pool: DbPool | null): v
         getActor(request),
       );
       return { success: true, data: updated, meta: buildMeta(request) };
+    },
+  );
+
+  app.post(
+    '/api/v1/clients/:clientId/contracts/:contractId/amend',
+    { preHandler: requireRole(WH02_WRITE_ROLES) },
+    async (request, reply) => {
+      const params = request.params as { clientId: string; contractId: string };
+      const body = AmendContractSchema.parse(request.body);
+      const amended = await service.amendContract(
+        UuidSchema.parse(params.clientId),
+        UuidSchema.parse(params.contractId),
+        body,
+        getActor(request),
+        request.principal,
+      );
+      return reply.status(201).send({ success: true, data: amended, meta: buildMeta(request) });
     },
   );
 

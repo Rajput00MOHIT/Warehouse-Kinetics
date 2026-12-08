@@ -193,6 +193,41 @@ export const PendingPostingListQuerySchema = PaginationQuerySchema.extend({
 });
 export type PendingPostingListQuery = z.infer<typeof PendingPostingListQuerySchema>;
 
+export const GlobalAvailabilityQuerySchema = PaginationQuerySchema.extend({
+  warehouseId: UuidSchema.optional(),
+  clientId: UuidSchema.optional(),
+  productId: UuidSchema.optional(),
+  locationId: UuidSchema.optional(),
+  onlyDiscrepancies: z.coerce.boolean().optional(),
+});
+export type GlobalAvailabilityQuery = z.infer<typeof GlobalAvailabilityQuerySchema>;
+
+export const GlobalAvailabilityItemSchema = z.object({
+  warehouseId: UuidSchema,
+  clientId: UuidSchema,
+  productId: UuidSchema,
+  skuCode: z.string(),
+  productName: z.string(),
+  baseUom: z.string(),
+  onHandQtyBase: z.number(),
+  availableQtyBase: z.number(),
+  reservedQtyBase: z.number(),
+  blockedQtyBase: z.number(),
+  damagedQtyBase: z.number(),
+  expiredQtyBase: z.number(),
+  qcQtyBase: z.number(),
+  pickedQtyBase: z.number(),
+  stagedQtyBase: z.number(),
+  ledgerOnHandQtyBase: z.number(),
+  ledgerVarianceBase: z.number(),
+  isLedgerReconciled: z.boolean(),
+});
+export type GlobalAvailabilityItem = z.infer<typeof GlobalAvailabilityItemSchema>;
+
+export const GlobalAvailabilityListResponseSchema = createApiSuccessSchema(
+  createPaginatedResponseSchema(GlobalAvailabilityItemSchema),
+);
+
 export const InventoryBalanceListResponseSchema = createApiSuccessSchema(
   createPaginatedResponseSchema(InventoryBalanceSchema),
 );

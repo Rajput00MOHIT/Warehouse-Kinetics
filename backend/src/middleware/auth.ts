@@ -34,6 +34,7 @@ export interface RequestPrincipal {
   warehouseIds: string[];
   clientIds?: string[];
   mustChangePassword?: boolean;
+  employeeId?: string | null;
   department?: string | null;
 }
 

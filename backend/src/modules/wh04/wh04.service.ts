@@ -937,7 +937,8 @@ export class Wh04Service {
             message: 'Product requires serial number for all tracking entries.',
           });
         }
-        // Each serial entry must have qty=1 (enforced by DB too)
+        // Each serial entry must have qty=1 and be unique within the line
+        const seenSerials = new Set<string>();
         for (const te of input.tracking ?? []) {
           if (te.qtyBase !== 1) {
             throw new AppError({
@@ -946,6 +947,15 @@ export class Wh04Service {
               message: `Serial-tracked items must have qtyBase = 1. Got ${te.qtyBase}.`,
             });
           }
+          const serial = te.serialNumber!.trim();
+          if (seenSerials.has(serial)) {
+            throw new AppError({
+              statusCode: 422,
+              code: 'VALIDATION_ERROR',
+              message: `Duplicate serial number "${serial}" in receipt line tracking.`,
+            });
+          }
+          seenSerials.add(serial);
         }
       }
 
@@ -1010,13 +1020,34 @@ export class Wh04Service {
       }
 
       if (product.track_batch || product.track_serial || product.track_expiry) {
+        const tracking = input.tracking ?? [];
         const totalLineBaseQty = roundQty(acceptedBaseQty + damagedBaseQty);
-        const trackingSum = roundQty((input.tracking ?? []).reduce((sum, te) => sum + te.qtyBase, 0));
+        const trackingSum = roundQty(tracking.reduce((sum, te) => sum + te.qtyBase, 0));
         if (Math.abs(trackingSum - totalLineBaseQty) > 0.0001) {
           throw new AppError({
             statusCode: 422,
             code: 'VALIDATION_ERROR',
             message: `Tracking quantities (${trackingSum}) must equal total received base quantity (${totalLineBaseQty}).`,
+          });
+        }
+        const acceptedTrackingSum = roundQty(
+          tracking
+            .filter((te) => (te.disposition ?? 'accepted') === 'accepted')
+            .reduce((sum, te) => sum + te.qtyBase, 0),
+        );
+        const damagedTrackingSum = roundQty(
+          tracking
+            .filter((te) => te.disposition === 'damaged')
+            .reduce((sum, te) => sum + te.qtyBase, 0),
+        );
+        if (
+          Math.abs(acceptedTrackingSum - acceptedBaseQty) > 0.0001 ||
+          Math.abs(damagedTrackingSum - damagedBaseQty) > 0.0001
+        ) {
+          throw new AppError({
+            statusCode: 422,
+            code: 'VALIDATION_ERROR',
+            message: `Tracking disposition quantities (accepted=${acceptedTrackingSum}, damaged=${damagedTrackingSum}) must match line quantities (accepted=${acceptedBaseQty}, damaged=${damagedBaseQty}).`,
           });
         }
       }

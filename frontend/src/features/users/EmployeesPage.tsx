@@ -96,6 +96,7 @@ const ROLE_RESPONSIBILITIES: Record<InternalRole, string> = {
   // Detail & Edit Drawer
   const [selectedEmployee, setSelectedEmployee] = useState<EmployeeRecord | null>(null);
   const [activity, setActivity] = useState<EmployeeActivityItem[]>([]);
+  const [editEmployeeId, setEditEmployeeId] = useState('');
   const [editFullName, setEditFullName] = useState('');
   const [editDepartment, setEditDepartment] = useState('');
   const [editRole, setEditRole] = useState<InternalRole>('picking_operator');
@@ -137,11 +138,11 @@ const ROLE_RESPONSIBILITIES: Record<InternalRole, string> = {
     e.preventDefault();
     try {
       setSubmitting(true);
-      const combinedDept = [newEmployeeId.trim(), newDepartment.trim()].filter(Boolean).join(' · ') || null;
       const res = await createEmployee({
         email: newEmail.trim(),
         fullName: newFullName.trim(),
-        department: combinedDept,
+        employeeId: newEmployeeId.trim() || null,
+        department: newDepartment.trim() || null,
         roles: [newRole],
         hasGlobalWarehouseAccess: newGlobalAccess,
         warehouseIds: newGlobalAccess ? [] : newWarehouseIds,
@@ -193,6 +194,7 @@ const ROLE_RESPONSIBILITIES: Record<InternalRole, string> = {
 
   async function openEmployeeDetail(emp: EmployeeRecord) {
     setSelectedEmployee(emp);
+    setEditEmployeeId(emp.employeeId ?? '');
     setEditFullName(emp.fullName);
     setEditDepartment(emp.department ?? '');
     setEditRole((emp.roles[0] as InternalRole) ?? 'viewer');
@@ -214,6 +216,7 @@ const ROLE_RESPONSIBILITIES: Record<InternalRole, string> = {
       setSubmitting(true);
       const updated = await updateEmployee(selectedEmployee.id, {
         fullName: editFullName.trim(),
+        employeeId: editEmployeeId.trim() || null,
         department: editDepartment.trim() || null,
         roles: [editRole],
         hasGlobalWarehouseAccess: editGlobalAccess,
@@ -314,6 +317,11 @@ const ROLE_RESPONSIBILITIES: Record<InternalRole, string> = {
           ))}
         </div>
       ),
+    },
+    {
+      key: 'employeeId',
+      header: 'Employee ID',
+      render: (row) => row.employeeId || '—',
     },
     {
       key: 'department',
@@ -430,7 +438,7 @@ const ROLE_RESPONSIBILITIES: Record<InternalRole, string> = {
               <FormField id="emp-search" label="Search">
                 <Input
                   id="emp-search"
-                  placeholder="Name, email, or department..."
+                  placeholder="Name, email, employee ID, or department..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
@@ -570,6 +578,9 @@ const ROLE_RESPONSIBILITIES: Record<InternalRole, string> = {
             {canManage && (
               <>
                 <form onSubmit={(e) => void handleUpdateSubmit(e)} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                  <FormField id="emp-edit-id" label="Employee ID">
+                    <Input id="emp-edit-id" value={editEmployeeId} onChange={(e) => setEditEmployeeId(e.target.value)} placeholder="EMP-1042" />
+                  </FormField>
                   <FormField id="emp-edit-name" label="Full Name" required>
                     <Input id="emp-edit-name" value={editFullName} onChange={(e) => setEditFullName(e.target.value)} required />
                   </FormField>

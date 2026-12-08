@@ -117,6 +117,39 @@ function formatMinutes(mins?: number | null): string {
   return `${h}h ${m}m`;
 }
 
+function formatIsoTime24h(iso?: string | null, timeZone?: string): string {
+  if (!iso) return '—';
+  try {
+    return new Date(iso).toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      ...(timeZone ? { timeZone } : {}),
+    });
+  } catch {
+    return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  }
+}
+
+function computePreviewShiftMeta(startTime: string, endTime: string): {
+  valid: boolean;
+  isOvernight: boolean;
+  durationLabel: string;
+} {
+  const re = /^([01]\d|2[0-3]):[0-5]\d$/;
+  if (!re.test(startTime) || !re.test(endTime) || startTime === endTime) {
+    return { valid: false, isOvernight: false, durationLabel: '' };
+  }
+  const [sh, sm] = startTime.split(':').map(Number);
+  const [eh, em] = endTime.split(':').map(Number);
+  let diff = (eh! * 60 + em!) - (sh! * 60 + sm!);
+  const isOvernight = diff < 0;
+  if (isOvernight) diff += 1440;
+  const h = Math.floor(diff / 60);
+  const m = diff % 60;
+  return { valid: true, isOvernight, durationLabel: `${h}h ${m}m` };
+}
+
 export function LabourWorkspacePage() {
   const { user, hasAnyRole } = useAuth();
   const { pushToast } = useToast();
@@ -327,6 +360,19 @@ export function LabourWorkspacePage() {
     e.preventDefault();
     if (!selectedWarehouseId) {
       pushToast({ title: 'Validation', description: 'Please select a warehouse first.', tone: 'warning' });
+      return;
+    }
+    if (!shiftName.trim()) {
+      pushToast({ title: 'Validation', description: 'Shift Name is required.', tone: 'warning' });
+      return;
+    }
+    const timeRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (!timeRegex.test(startTime) || !timeRegex.test(endTime)) {
+      pushToast({ title: 'Validation', description: 'Start and end times must be 24-hour HH:MM.', tone: 'warning' });
+      return;
+    }
+    if (startTime === endTime) {
+      pushToast({ title: 'Validation', description: 'Start time and end time cannot be identical.', tone: 'warning' });
       return;
     }
     try {
@@ -603,15 +649,36 @@ export function LabourWorkspacePage() {
     {
       key: 'scheduleDate',
       header: 'Date',
-      render: (row) => row.scheduleDate,
+      render: (row) => (
+        <div>
+          <span>{row.scheduleDate}</span>
+          {row.scheduleDay && (
+            <span style={{ marginLeft: '6px', fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)', textTransform: 'uppercase' }}>
+              {row.scheduleDay}
+            </span>
+          )}
+        </div>
+      ),
     },
     {
       key: 'hours',
-      header: 'Time Window',
+      header: 'Time Window (24h)',
       render: (row) => (
-        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>
-          {row.startTime} – {row.endTime}
-        </span>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>
+              {row.startTime} – {row.endTime}
+            </span>
+            {row.isOvernight && <StatusBadge tone="info">Overnight (+1d)</StatusBadge>}
+          </div>
+          {(row.durationMinutes || row.timezone) && (
+            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
+              {row.durationMinutes ? formatMinutes(row.durationMinutes) : ''}
+              {row.durationMinutes && row.timezone ? ' · ' : ''}
+              {row.timezone || ''}
+            </span>
+          )}
+        </div>
       ),
     },
     {
@@ -710,8 +777,8 @@ export function LabourWorkspacePage() {
       header: 'Clock In / Out',
       render: (row) => (
         <div style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)' }}>
-          <div>In: {row.clockInAt ? new Date(row.clockInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}</div>
-          <div>Out: {row.clockOutAt ? new Date(row.clockOutAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}</div>
+          <div>In: {formatIsoTime24h(row.clockInAt, selectedShift?.timezone)}</div>
+          <div>Out: {formatIsoTime24h(row.clockOutAt, selectedShift?.timezone)}</div>
         </div>
       ),
     },
@@ -1285,7 +1352,7 @@ export function LabourWorkspacePage() {
           <FormField id="shift-name" label="Shift Name" required>
             <Input
               id="shift-name"
-              placeholder="e.g. Morning Replenishment & Outbound Wave"
+              placeholder="e.g. Morning, Evening, Night, General Shift"
               value={shiftName}
               onChange={(e) => setShiftName(e.target.value)}
               required
@@ -1303,25 +1370,39 @@ export function LabourWorkspacePage() {
           </FormField>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)' }}>
-            <FormField id="shift-start" label="Start Time (HH:MM)" required>
+            <FormField id="shift-start" label="Start Time (24h HH:MM)" required>
               <Input
                 id="shift-start"
-                type="time"
+                type="text"
+                placeholder="06:00"
+                pattern="^([01]\d|2[0-3]):[0-5]\d$"
                 value={startTime}
                 onChange={(e) => setStartTime(e.target.value)}
                 required
               />
             </FormField>
-            <FormField id="shift-end" label="End Time (HH:MM)" required>
+            <FormField id="shift-end" label="End Time (24h HH:MM)" required>
               <Input
                 id="shift-end"
-                type="time"
+                type="text"
+                placeholder="14:30"
+                pattern="^([01]\d|2[0-3]):[0-5]\d$"
                 value={endTime}
                 onChange={(e) => setEndTime(e.target.value)}
                 required
               />
             </FormField>
           </div>
+          {(() => {
+            const preview = computePreviewShiftMeta(startTime, endTime);
+            if (!preview.valid) return null;
+            return (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
+                <span>Duration: <strong>{preview.durationLabel}</strong></span>
+                {preview.isOvernight && <StatusBadge tone="info">Overnight (+1 day)</StatusBadge>}
+              </div>
+            );
+          })()}
 
           <FormField id="shift-headcount" label="Target Headcount" required>
             <Input

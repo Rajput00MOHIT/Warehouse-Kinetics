@@ -9,6 +9,7 @@ export interface UserRow {
   full_name: string;
   is_active: boolean;
   has_global_warehouse_access: boolean;
+  employee_id?: string | null;
   department?: string | null;
   must_change_password?: boolean;
   temp_password_expires_at?: Date | string | null;
@@ -23,6 +24,7 @@ export interface SessionWithUserRow {
   full_name: string;
   is_active: boolean;
   has_global_warehouse_access: boolean;
+  employee_id?: string | null;
   department?: string | null;
   must_change_password?: boolean;
 }
@@ -47,7 +49,7 @@ export class AuthRepository {
     try {
       const res = await db.query<UserRow>(
         `SELECT id, email, password_hash, full_name, is_active, has_global_warehouse_access,
-                department, must_change_password, temp_password_expires_at
+                employee_id, department, must_change_password, temp_password_expires_at
          FROM users
          WHERE LOWER(email) = LOWER($1)`,
         [email.trim()],
@@ -71,7 +73,7 @@ export class AuthRepository {
     try {
       const res = await db.query<UserRow>(
         `SELECT id, email, password_hash, full_name, is_active, has_global_warehouse_access,
-                department, must_change_password, temp_password_expires_at
+                employee_id, department, must_change_password, temp_password_expires_at
          FROM users
          WHERE id = $1`,
         [userId],
@@ -156,6 +158,7 @@ export class AuthRepository {
                 u.full_name,
                 u.is_active,
                 u.has_global_warehouse_access,
+                u.employee_id,
                 u.department,
                 u.must_change_password
          FROM sessions s

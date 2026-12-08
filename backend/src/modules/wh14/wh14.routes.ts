@@ -103,4 +103,14 @@ export function registerWh14Routes(app: FastifyInstance, pool: DbPool | null): v
       return { success: true, data, meta: buildMeta(request) };
     },
   );
+
+  app.get(
+    '/api/v1/reports/control-tower',
+    { preHandler: requireRole(WH14_OP_READ_ROLES) },
+    async (request) => {
+      const { warehouseId } = request.query as { warehouseId: string };
+      const data = await service.getControlTower(request.principal!, UuidSchema.parse(warehouseId));
+      return { success: true, data, meta: buildMeta(request) };
+    },
+  );
 }

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { BarcodeLookupResult, ProductIntelligenceBundle } from '@ops/contracts';
 import { Alert, StatusBadge } from '@ops/ui';
 import { ScanInputBar } from '../../components/ScanInputBar.js';
+import { UnknownBarcodeOnboardCard } from '../../components/UnknownBarcodeOnboardCard.js';
 import { ScanShell } from '../../layouts/ScanShell.js';
 import { getProductIntelligence, lookupProductBarcode } from '../../services/scanApi.js';
 
@@ -51,9 +52,30 @@ export function ScanProductLookupPage() {
       ) : null}
 
       {lookup && lookup.matches.length === 0 ? (
-        <Alert tone="warning" title="No Match Found">
-          No product or packaging barcode matched &quot;{barcode}&quot;.
-        </Alert>
+        <div className="mt-4 space-y-3">
+          <Alert tone="warning" title="No Match Found">
+            No product or packaging barcode matched &quot;{barcode}&quot;.
+          </Alert>
+          <UnknownBarcodeOnboardCard
+            scannedBarcode={barcode}
+            onCancel={() => setLookup(null)}
+            onOnboarded={() => void runLookup(barcode)}
+          />
+        </div>
+      ) : null}
+
+      {lookup && lookup.matches.length > 0 ? (
+        <div className="mt-4 rounded-lg border border-slate-200 bg-white p-4 text-xs">
+          <div className="font-semibold text-slate-700 mb-1">Matched Barcode Details</div>
+          {lookup.matches.map((m) => (
+            <div key={m.barcodeId} className="flex flex-wrap gap-2 items-center">
+              <StatusBadge tone="neutral">{m.clientCode}</StatusBadge>
+              <StatusBadge tone="info">{m.barcodeType}</StatusBadge>
+              <StatusBadge tone="success">{m.uomCode}</StatusBadge>
+              <span>1 {m.uomCode} = {m.baseQuantityMultiplier} {m.baseUom}</span>
+            </div>
+          ))}
+        </div>
       ) : null}
 
       {intel ? (

@@ -136,13 +136,32 @@ export function ProductIntelligenceTabs({ productId, canWrite, activeTab }: Prop
     }
   };
 
+  const linkedUomCodeForLevel =
+    pkgLevel === 'inner_pack'
+      ? 'inner_pack'
+      : pkgLevel === 'case' || pkgLevel === 'master_carton'
+        ? 'carton'
+        : pkgLevel === 'pallet'
+          ? 'pallet'
+          : null;
+  const matchingUom = linkedUomCodeForLevel
+    ? bundle?.uoms?.find((u) => u.uomCode === linkedUomCodeForLevel) ?? null
+    : null;
+  const parentTotalBase = pkgParentId
+    ? bundle?.packagingLevels.find((l) => l.id === pkgParentId)?.totalBaseQty ?? 1
+    : 1;
+  const derivedChildQty = matchingUom
+    ? Number((matchingUom.baseQuantityMultiplier / parentTotalBase).toFixed(4))
+    : null;
+
   const handleAddPackaging = async () => {
     setSaving(true);
     try {
       await addPackagingLevel(productId, {
         packagingLevel: pkgLevel,
         parentPackagingId: pkgParentId || null,
-        childQty: Number(pkgChildQty),
+        ...(matchingUom ? { linkedUomCode: matchingUom.uomCode } : {}),
+        childQty: derivedChildQty ?? Number(pkgChildQty),
         tiPerLayer: pkgTi.trim() ? Number(pkgTi) : null,
         hiLayers: pkgHi.trim() ? Number(pkgHi) : null,
         packagingMaterial: pkgMaterial.trim() || null,
@@ -308,12 +327,20 @@ export function ProductIntelligenceTabs({ productId, canWrite, activeTab }: Prop
                 ]}
               />
             </FormField>
-            <FormField id="pkg-qty" label="Quantity of Child Units">
+            <FormField
+              id="pkg-qty"
+              label={
+                matchingUom
+                  ? `Quantity of Child Units (Derived from ${matchingUom.uomCode} UOM: ${matchingUom.baseQuantityMultiplier} base)`
+                  : 'Quantity of Child Units'
+              }
+            >
               <Input
                 id="pkg-qty"
                 type="number"
                 min="1"
-                value={pkgChildQty}
+                disabled={derivedChildQty !== null}
+                value={derivedChildQty !== null ? String(derivedChildQty) : pkgChildQty}
                 onChange={(e) => setPkgChildQty(e.target.value)}
               />
             </FormField>
@@ -458,6 +485,34 @@ export function ProductIntelligenceTabs({ productId, canWrite, activeTab }: Prop
           </div>
         </Card>
       </div>
+
+      {bundle.qualityReport.workflowReadiness ? (
+        <Card>
+          <div className="p-4">
+            <div className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">
+              Workflow Readiness
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  ['Master Data', bundle.qualityReport.workflowReadiness.master],
+                  ['Receiving', bundle.qualityReport.workflowReadiness.receiving],
+                  ['Scanning', bundle.qualityReport.workflowReadiness.scanning],
+                  ['Putaway', bundle.qualityReport.workflowReadiness.putaway],
+                  ['Tracking', bundle.qualityReport.workflowReadiness.tracking],
+                  ['Picking', bundle.qualityReport.workflowReadiness.picking],
+                  ['3D Cartonization', bundle.qualityReport.workflowReadiness.cartonization3D],
+                  ['Dispatch', bundle.qualityReport.workflowReadiness.dispatch],
+                ] as const
+              ).map(([label, ready]) => (
+                <StatusBadge key={label} tone={ready ? 'success' : 'warning'} withDot={false}>
+                  {`${label}: ${ready ? 'Ready' : 'Blocked / Needs Info'}`}
+                </StatusBadge>
+              ))}
+            </div>
+          </div>
+        </Card>
+      ) : null}
 
       <DataTable
         columns={qualityColumns}

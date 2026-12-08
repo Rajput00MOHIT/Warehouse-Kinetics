@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Input, Select } from '@ops/ui';
+import { Check, ChevronDown, Loader2, Search, X } from 'lucide-react';
+import { Button } from '@ops/ui';
 
 export interface LookupOption {
   value: string;
@@ -32,9 +33,7 @@ export interface SearchableLookupProps {
 }
 
 /**
- * Reusable server-driven searchable lookup control.
- * Preserves a standard <Select id={id}> for accessibility, form submission, and
- * test compatibility while querying paginated server results beyond page 1.
+ * Unified single-input searchable combobox with floating server-paginated suggestions.
  */
 export function SearchableLookup({
   id,
@@ -49,6 +48,7 @@ export function SearchableLookup({
   required = false,
   disabled = false,
 }: SearchableLookupProps) {
+  const [open, setOpen] = useState(false);
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [items, setItems] = useState<LookupOption[]>([]);
@@ -60,14 +60,25 @@ export function SearchableLookup({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reqSeqRef = useRef(0);
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
-  // Debounce search input to prevent request storms while typing
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearch(searchInput.trim());
-    }, 250);
+    }, 220);
     return () => clearTimeout(timer);
   }, [searchInput]);
+
+  useEffect(() => {
+    function handleOutsideClick(e: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+        setSearchInput('');
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
 
   const loadPage = useCallback(
     async (targetPage: number, searchTerm: string, append: boolean) => {
@@ -117,107 +128,171 @@ export function SearchableLookup({
     void loadPage(1, debouncedSearch, false);
   }, [debouncedSearch, loadPage]);
 
-  // Hydrate currently selected value if not present in the loaded page
   useEffect(() => {
-    if (!value || !resolveById) {
+    if (!value) {
       setResolvedItem(null);
       return;
     }
-    if (items.some((i) => i.value === value)) {
+    if (items.some((item) => item.value === value)) {
       setResolvedItem(null);
       return;
     }
+    if (!resolveById) return;
     let active = true;
-    void resolveById(value)
-      .then((found) => {
-        if (active) setResolvedItem(found);
+    resolveById(value)
+      .then((opt) => {
+        if (active && opt) setResolvedItem(opt);
       })
-      .catch(() => {
-        if (active) setResolvedItem(null);
-      });
+      .catch(() => undefined);
     return () => {
       active = false;
     };
   }, [value, items, resolveById]);
 
   const options = useMemo(() => {
-    const list: LookupOption[] = [{ value: '', label: emptyOptionLabel }];
-    const seen = new Set<string>(['']);
+    const list: LookupOption[] = [];
     if (resolvedItem && !items.some((i) => i.value === resolvedItem.value)) {
       list.push(resolvedItem);
-      seen.add(resolvedItem.value);
     }
-    for (const item of items) {
-      if (!seen.has(item.value)) {
-        seen.add(item.value);
-        list.push(item);
-      }
-    }
+    list.push(...items);
     return list;
-  }, [emptyOptionLabel, items, resolvedItem]);
+  }, [items, resolvedItem]);
+
+  const selectedLabel = useMemo(() => {
+    if (!value) return '';
+    return options.find((o) => o.value === value)?.label ?? resolvedItem?.label ?? '';
+  }, [value, options, resolvedItem]);
 
   const hasMore = page < totalPages;
+  const displayValue = open ? searchInput : selectedLabel;
+
+  function handleSelect(nextValue: string) {
+    onChange(nextValue);
+    setOpen(false);
+    setSearchInput('');
+  }
 
   return (
-    <div className="ops-searchable-lookup">
-      <Input
-        id={id ? `${id}-search` : undefined}
-        type="search"
-        value={searchInput}
-        onChange={(e) => setSearchInput(e.target.value)}
-        placeholder={searchPlaceholder}
-        aria-label={ariaLabel ? `Search ${ariaLabel}` : 'Search options'}
-        disabled={disabled}
-      />
-      <Select
-        id={id}
-        aria-label={ariaLabel}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        options={options}
-        required={required}
-        disabled={disabled}
-      />
-      <div className="ops-searchable-lookup__meta">
-        <span>
-          {error ? (
-            <span style={{ color: 'var(--color-danger)' }}>{error}</span>
-          ) : loading ? (
-            'Searching...'
-          ) : items.length === 0 ? (
-            debouncedSearch ? (
-              'No matches found'
-            ) : (
-              'No records available'
-            )
-          ) : (
-            `Showing ${items.length} of ${totalItems}`
-          )}
-        </span>
-        <span style={{ display: 'flex', gap: 'var(--space-2)' }}>
-          {error ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => void loadPage(1, debouncedSearch, false)}
-            >
-              Retry
-            </Button>
-          ) : null}
-          {!error && hasMore ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={loadingMore || disabled}
-              onClick={() => void loadPage(page + 1, debouncedSearch, true)}
-            >
-              {loadingMore ? 'Loading...' : 'Load more'}
-            </Button>
-          ) : null}
-        </span>
+    <div ref={containerRef} className="wk-combobox">
+      <div className="wk-combobox__control">
+        <Search size={15} className="wk-combobox__lead-icon" aria-hidden="true" />
+        <input
+          id={id}
+          type="text"
+          role="combobox"
+          aria-expanded={open}
+          aria-autocomplete="list"
+          aria-label={ariaLabel}
+          className="ops-input wk-combobox__input"
+          value={displayValue}
+          placeholder={selectedLabel || emptyOptionLabel || searchPlaceholder}
+          required={required && !value}
+          disabled={disabled}
+          onFocus={() => {
+            if (!disabled) setOpen(true);
+          }}
+          onChange={(e) => {
+            setSearchInput(e.target.value);
+            if (!open) setOpen(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setOpen(false);
+              setSearchInput('');
+            }
+          }}
+        />
+        {value && !disabled ? (
+          <button
+            type="button"
+            className="wk-combobox__clear"
+            aria-label={`Clear ${ariaLabel ?? 'selection'}`}
+            onClick={() => handleSelect('')}
+          >
+            <X size={14} />
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="wk-combobox__toggle"
+          aria-label={`Toggle ${ariaLabel ?? 'options'}`}
+          disabled={disabled}
+          onClick={() => {
+            if (open) {
+              setOpen(false);
+              setSearchInput('');
+            } else {
+              setOpen(true);
+            }
+          }}
+        >
+          {loading ? <Loader2 size={14} className="ops-spin" /> : <ChevronDown size={15} />}
+        </button>
       </div>
+
+      {open && !disabled ? (
+        <div className="wk-combobox__menu" role="listbox" aria-label={ariaLabel}>
+          {!required ? (
+            <button
+              type="button"
+              role="option"
+              aria-selected={!value}
+              className={`wk-combobox__option ${!value ? 'wk-combobox__option--selected' : ''}`}
+              onClick={() => handleSelect('')}
+            >
+              <span>{emptyOptionLabel}</span>
+              {!value ? <Check size={14} className="wk-combobox__check" /> : null}
+            </button>
+          ) : null}
+
+          {error ? (
+            <div className="wk-combobox__empty wk-combobox__empty--error">
+              <span>{error}</span>
+              <Button type="button" size="sm" variant="ghost" onClick={() => void loadPage(1, debouncedSearch, false)}>
+                Retry
+              </Button>
+            </div>
+          ) : options.length === 0 ? (
+            <div className="wk-combobox__empty">
+              {loading ? 'Searching...' : debouncedSearch ? 'No matches found' : 'No records available'}
+            </div>
+          ) : (
+            options.map((opt) => {
+              const isSelected = opt.value === value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  className={`wk-combobox__option ${isSelected ? 'wk-combobox__option--selected' : ''}`}
+                  onClick={() => handleSelect(opt.value)}
+                >
+                  <span className="wk-combobox__option-label">{opt.label}</span>
+                  {isSelected ? <Check size={14} className="wk-combobox__check" /> : null}
+                </button>
+              );
+            })
+          )}
+
+          <div className="wk-combobox__footer">
+            <span>
+              {options.length > 0 ? `Showing ${options.length} of ${totalItems}` : '0 results'}
+            </span>
+            {hasMore ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={loadingMore}
+                onClick={() => void loadPage(page + 1, debouncedSearch, true)}
+              >
+                {loadingMore ? 'Loading...' : 'Load more'}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

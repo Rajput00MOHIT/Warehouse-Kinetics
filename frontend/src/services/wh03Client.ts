@@ -1,12 +1,23 @@
 import type {
+  ApplyPackagingTemplateRequest,
+  ApplyPackagingTemplateResult,
   AuditLog,
   BarcodeLookupQuery,
   BarcodeLookupResult,
+  BulkBarcodeCommitRequest,
+  BulkBarcodeCommitResult,
+  BulkBarcodePreviewRequest,
+  BulkBarcodePreviewResult,
   CreatePackagingLevelInput,
+  CreatePackagingTemplateInput,
   CreateProductBarcodeInput,
   CreateProductInput,
   CreateProductMediaInput,
   CreateProductUomInput,
+  GenerateInternalBarcodeRequest,
+  GenerateInternalBarcodeResult,
+  PackagingTemplate,
+  PackagingTemplateListQuery,
   PaginationMeta,
   Product,
   ProductBarcode,
@@ -39,6 +50,7 @@ export async function listProducts(
   const qs = new URLSearchParams();
   qs.set('page', String(query.page ?? 1));
   qs.set('pageSize', String(query.pageSize ?? 25));
+  if (query.warehouseId) qs.set('warehouseId', query.warehouseId);
   if (query.clientId) qs.set('clientId', query.clientId);
   if (query.search) qs.set('search', query.search);
   if (query.status) qs.set('status', query.status);
@@ -277,4 +289,74 @@ export async function getProductChangeHistory(
   productId: string,
 ): Promise<ProductChangeHistoryItem[]> {
   return apiFetch(`/api/v1/products/${productId}/history`);
+}
+
+export async function listPackagingTemplates(
+  query: Partial<PackagingTemplateListQuery> = {},
+): Promise<{ items: PackagingTemplate[]; pagination: PaginationMeta }> {
+  const qs = new URLSearchParams();
+  qs.set('page', String(query.page ?? 1));
+  qs.set('pageSize', String(query.pageSize ?? 50));
+  if (query.scope) qs.set('scope', query.scope);
+  if (query.clientId) qs.set('clientId', query.clientId);
+  if (query.isActive !== undefined) qs.set('isActive', String(query.isActive));
+  return apiFetch(`/api/v1/products/packaging-templates?${qs.toString()}`);
+}
+
+export async function createPackagingTemplate(
+  input: CreatePackagingTemplateInput,
+): Promise<PackagingTemplate> {
+  return apiFetch('/api/v1/products/packaging-templates', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function deletePackagingTemplate(templateId: string): Promise<{ deleted: boolean }> {
+  return apiFetch(`/api/v1/products/packaging-templates/${templateId}`, { method: 'DELETE' });
+}
+
+export async function applyPackagingTemplate(
+  templateId: string,
+  input: ApplyPackagingTemplateRequest,
+): Promise<ApplyPackagingTemplateResult> {
+  return apiFetch(`/api/v1/products/packaging-templates/${templateId}/apply`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function previewBulkBarcodeImport(
+  input: BulkBarcodePreviewRequest,
+): Promise<BulkBarcodePreviewResult> {
+  return apiFetch('/api/v1/products/barcodes/import/preview', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function commitBulkBarcodeImport(
+  input: BulkBarcodeCommitRequest,
+): Promise<BulkBarcodeCommitResult> {
+  return apiFetch('/api/v1/products/barcodes/import/commit', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function generateInternalBarcode(
+  productId: string,
+  input: GenerateInternalBarcodeRequest,
+): Promise<GenerateInternalBarcodeResult> {
+  return apiFetch(`/api/v1/products/${productId}/barcodes/generate-internal`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function getBarcodeLabel(
+  productId: string,
+  barcodeId: string,
+): Promise<{ svgMarkup: string; barcode: ProductBarcode }> {
+  return apiFetch(`/api/v1/products/${productId}/barcodes/${barcodeId}/label`);
 }

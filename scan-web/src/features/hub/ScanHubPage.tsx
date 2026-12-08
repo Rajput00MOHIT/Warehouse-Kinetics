@@ -25,6 +25,10 @@ import {
 } from '@ops/contracts';
 import { Alert, Button, EmptyState } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import {
+  GuidedStepBanner,
+  resolveWorkCategoryRoute,
+} from '../../components/GuidedStepBanner.js';
 import { ScanShell } from '../../layouts/ScanShell.js';
 import { apiFetch } from '../../services/apiClient.js';
 
@@ -128,73 +132,130 @@ const WORKFLOW_TILES: WorkflowTile[] = [
   },
 ];
 
+interface QueuedWorkItem {
+  id: string;
+  workNumber: string;
+  warehouseCode?: string | null;
+  workCategory: string;
+  sourceReference: string;
+  requiredSkill?: string | null;
+  priority: string;
+  status: string;
+}
+
 export function ScanHubPage() {
   const { user, hasAnyRole } = useAuth();
-  const visibleTiles = WORKFLOW_TILES.filter((tile) => hasAnyRole(tile.allowedRoles));
-  const [nextTask, setNextTask] = useState<{
-    id: string;
-    taskType?: string;
-    title?: string;
-    referenceNumber?: string;
-  } | null>(null);
+  const hasWarehouseAccess = Boolean(
+    user?.hasGlobalWarehouseAccess || (user?.warehouseIds?.length ?? 0) > 0,
+  );
+  const visibleTiles = hasWarehouseAccess
+    ? WORKFLOW_TILES.filter((tile) => hasAnyRole(tile.allowedRoles))
+    : [];
+  const [queueItems, setQueueItems] = useState<QueuedWorkItem[]>([]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !hasWarehouseAccess) return;
     let active = true;
-    apiFetch<{ items?: Array<{ id: string; taskType?: string; title?: string; referenceNumber?: string }> }>(
-      '/api/v1/work/tasks?page=1&pageSize=1',
-    )
+    apiFetch<QueuedWorkItem[]>('/api/v1/work/my-queue?includeEligible=true')
       .then((res) => {
-        if (active && res?.items?.[0]) setNextTask(res.items[0]);
+        if (active && Array.isArray(res)) setQueueItems(res.slice(0, 5));
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [user, hasWarehouseAccess]);
 
-  const nextTaskRoute = nextTask?.taskType?.includes('pick')
-    ? '/picking'
-    : nextTask?.taskType?.includes('pack')
-      ? '/packing'
-      : nextTask?.taskType?.includes('putaway')
-        ? '/putaway'
-        : nextTask?.taskType?.includes('receiv')
-          ? '/receiving'
-          : (visibleTiles[0]?.to ?? '/receiving');
+  const nextTask = queueItems[0] ?? null;
+  const nextTaskRoute = nextTask
+    ? resolveWorkCategoryRoute(nextTask.workCategory)
+    : (visibleTiles[0]?.to ?? '/receiving');
 
   return (
     <ScanShell
       title="Operator Scan Hub"
       {...(user ? { subtitle: `${user.fullName} · ${user.roles.join(', ')}` } : {})}
     >
+      {!hasWarehouseAccess && (
+        <Alert tone="warning">
+          No warehouse scope is assigned to your account. Ask a warehouse administrator to grant
+          warehouse access before starting floor tasks.
+        </Alert>
+      )}
+
       {visibleTiles.length > 0 && (
-        <div
-          style={{
-            padding: 'var(--space-3)',
-            borderRadius: 'var(--radius-md)',
-            border: '1px solid var(--color-primary)',
-            backgroundColor: 'var(--color-surface)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 'var(--space-3)',
-          }}
-        >
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
-              {nextTask ? `Next Task: ${nextTask.referenceNumber ?? nextTask.title ?? 'Assigned Work'}` : 'Ready for Floor Work'}
+        <>
+          <GuidedStepBanner
+            step={{
+              stepNumber: 1,
+              totalSteps: 3,
+              title: nextTask ? `${nextTask.workCategory.toUpperCase()} Task Ready` : 'Select Floor Workflow',
+              instruction: nextTask
+                ? `Launch ${nextTask.workNumber} (${nextTask.sourceReference}) and follow the guided scan prompts.`
+                : 'Choose your next queued task or pick a role-authorized workflow tile below.',
+              expectedInput: nextTask ? 'confirm' : 'sku',
+            }}
+          />
+
+          <div
+            style={{
+              padding: 'var(--space-3)',
+              borderRadius: 'var(--radius-md)',
+              border: '1px solid var(--color-primary)',
+              backgroundColor: 'var(--color-surface)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 'var(--space-3)',
+            }}
+          >
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
+                {nextTask
+                  ? `Next Task: ${nextTask.workNumber} · ${nextTask.sourceReference}`
+                  : 'Ready for Floor Work'}
+              </div>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
+                {nextTask
+                  ? `${nextTask.workCategory} · Priority: ${nextTask.priority}${nextTask.requiredSkill ? ` · Skill: ${nextTask.requiredSkill}` : ''}`
+                  : 'Start your primary shift workflow or choose a tile below.'}
+              </div>
             </div>
-            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
-              {nextTask ? 'Tap to jump directly into your next queued task.' : 'Start your primary shift workflow or choose a tile below.'}
-            </div>
+            <Link to={nextTaskRoute} style={{ textDecoration: 'none', flexShrink: 0 }}>
+              <Button variant="primary" size="sm" leftIcon={<Play size={14} />}>
+                Start Next Task
+              </Button>
+            </Link>
           </div>
-          <Link to={nextTaskRoute} style={{ textDecoration: 'none', flexShrink: 0 }}>
-            <Button variant="primary" size="sm" leftIcon={<Play size={14} />}>
-              Start Next Task
-            </Button>
-          </Link>
-        </div>
+
+          {queueItems.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+              <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-text-secondary)' }}>
+                Unified Task Inbox ({queueItems.length})
+              </div>
+              {queueItems.map((item) => (
+                <Link
+                  key={item.id}
+                  to={resolveWorkCategoryRoute(item.workCategory)}
+                  className="scan-hub-card"
+                  style={{ padding: 'var(--space-2) var(--space-3)' }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>
+                      {item.workNumber} · {item.workCategory}
+                    </div>
+                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
+                      {item.sourceReference} · {item.status} · {item.priority}
+                      {item.warehouseCode ? ` · ${item.warehouseCode}` : ''}
+                      {item.requiredSkill ? ` · ${item.requiredSkill}` : ''}
+                    </div>
+                  </div>
+                  <ChevronRight size={18} style={{ flexShrink: 0 }} aria-hidden="true" />
+                </Link>
+              ))}
+            </div>
+          )}
+        </>
       )}
 
       <Alert tone="info">

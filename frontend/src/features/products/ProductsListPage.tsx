@@ -14,6 +14,7 @@ import {
   type Product,
   type ProductBaseUom,
   type ProductStatus,
+  type Warehouse,
 } from '@ops/contracts';
 import {
   Alert,
@@ -37,9 +38,12 @@ import {
 import { useAuth } from '../../app/AuthContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
+import { listWarehouses } from '../../services/wh01Client.js';
 import { listClients } from '../../services/wh02Client.js';
 import { changeProductStatus, createProduct, listProducts } from '../../services/wh03Client.js';
 import { ProductImportDrawer } from './ProductImportDrawer.js';
+import { PackagingTemplatesDrawer } from './PackagingTemplatesDrawer.js';
+import { BulkBarcodeDrawer } from './BulkBarcodeDrawer.js';
 
 const PRODUCT_STATUS_TONE: Record<ProductStatus, StatusTone> = {
   draft: 'neutral',
@@ -49,18 +53,20 @@ const PRODUCT_STATUS_TONE: Record<ProductStatus, StatusTone> = {
 
 export function ProductsListPage() {
   const { pushToast } = useToast();
-  const { hasAnyRole } = useAuth();
+  const { user, hasAnyRole } = useAuth();
   const canWrite = hasAnyRole(WH03_WRITE_ROLES);
   const canChangeStatus = hasAnyRole(WH03_STATUS_ROLES);
   const canImport = hasAnyRole(WH03_IMPORT_ROLES);
 
   const [items, setItems] = useState<Product[]>([]);
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
 
   const [search, setSearch] = useState('');
+  const [warehouseFilter, setWarehouseFilter] = useState('');
   const [clientFilter, setClientFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [envFilter, setEnvFilter] = useState('');
@@ -71,6 +77,8 @@ export function ProductsListPage() {
 
   // Import CSV Drawer
   const [importOpen, setImportOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [barcodeImportOpen, setBarcodeImportOpen] = useState(false);
 
   // Create Product Drawer
   const [createOpen, setCreateOpen] = useState(false);
@@ -109,6 +117,15 @@ export function ProductsListPage() {
   const [statusError, setStatusError] = useState<string | null>(null);
   const [statusSubmitting, setStatusSubmitting] = useState(false);
 
+  const loadWarehouses = useCallback(async () => {
+    try {
+      const res = await listWarehouses({ page: 1, pageSize: 100 });
+      setWarehouses(res.items);
+    } catch {
+      // Warehouse filter remains optional if listWarehouses is unavailable
+    }
+  }, []);
+
   const loadClients = useCallback(async () => {
     try {
       const res = await listClients({
@@ -129,6 +146,7 @@ export function ProductsListPage() {
       const res = await listProducts({
         page,
         pageSize: 25,
+        ...(warehouseFilter ? { warehouseId: warehouseFilter } : {}),
         ...(clientFilter ? { clientId: clientFilter } : {}),
         ...(search.trim() ? { search: search.trim() } : {}),
         ...(statusFilter ? { status: statusFilter as ProductStatus } : {}),
@@ -149,11 +167,12 @@ export function ProductsListPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, clientFilter, search, statusFilter, envFilter, trackingFilter]);
+  }, [page, warehouseFilter, clientFilter, search, statusFilter, envFilter, trackingFilter]);
 
   useEffect(() => {
+    void loadWarehouses();
     void loadClients();
-  }, [loadClients]);
+  }, [loadWarehouses, loadClients]);
 
   useEffect(() => {
     void load();
@@ -423,6 +442,24 @@ export function ProductsListPage() {
         ? {
           headerActions: (
             <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+              {canWrite ? (
+                <Button
+                  variant="secondary"
+                  size="md"
+                  onClick={() => setTemplatesOpen(true)}
+                >
+                  Packaging Templates
+                </Button>
+              ) : null}
+              {canImport ? (
+                <Button
+                  variant="secondary"
+                  size="md"
+                  onClick={() => setBarcodeImportOpen(true)}
+                >
+                  Import Barcodes
+                </Button>
+              ) : null}
               {canImport ? (
                 <Button
                   variant="secondary"
@@ -430,7 +467,7 @@ export function ProductsListPage() {
                   leftIcon={<Upload size={16} />}
                   onClick={() => setImportOpen(true)}
                 >
-                  Import CSV
+                  Import Products
                 </Button>
               ) : null}
               {canWrite ? (
@@ -457,6 +494,20 @@ export function ProductsListPage() {
         searchPlaceholder="Search SKU, name, or barcode..."
         filters={
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+            <Select
+              aria-label="Filter by warehouse"
+              value={warehouseFilter}
+              onChange={(e) => {
+                setWarehouseFilter(e.target.value);
+                setPage(1);
+              }}
+              options={[
+                ...(user?.hasGlobalWarehouseAccess || warehouses.length > 1
+                  ? [{ value: '', label: 'All Warehouses' }]
+                  : []),
+                ...warehouses.map((w) => ({ value: w.id, label: `${w.code} — ${w.name}` })),
+              ]}
+            />
             <Select
               aria-label="Filter by client"
               value={clientFilter}
@@ -907,6 +958,21 @@ export function ProductsListPage() {
         open={importOpen}
         clients={clients}
         onClose={() => setImportOpen(false)}
+        onImported={() => void load()}
+      />
+
+      <PackagingTemplatesDrawer
+        open={templatesOpen}
+        clients={clients}
+        products={items}
+        onClose={() => setTemplatesOpen(false)}
+        onApplied={() => void load()}
+      />
+
+      <BulkBarcodeDrawer
+        open={barcodeImportOpen}
+        clients={clients}
+        onClose={() => setBarcodeImportOpen(false)}
         onImported={() => void load()}
       />
     </AppShell>

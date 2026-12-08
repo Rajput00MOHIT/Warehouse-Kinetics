@@ -17,6 +17,7 @@ export const ACCEPTED_BARCODE_DETECTOR_FORMATS = [
   'itf',
   'qr_code',
   'code_39',
+  'data_matrix',
 ];
 
 interface DetectedBarcode {

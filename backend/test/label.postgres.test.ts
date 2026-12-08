@@ -567,5 +567,38 @@ describePg('WMS-LABEL01: Labels & Printing Management Live PostgreSQL Integratio
 
       expect(res.statusCode).toBe(403);
     });
+
+    it('creates a printer and executes a calibration test-print job', async () => {
+      const createRes = await app.inject({
+        method: 'POST',
+        url: '/api/v1/labels/printers',
+        headers: {
+          'x-actor-id': supervisorUserId,
+          'x-actor-role': 'warehouse_admin',
+        },
+        payload: {
+          warehouseId,
+          printerName: `Zebra Test ${Date.now()}`,
+          printerType: 'browser_fallback',
+          connectionMethod: 'browser',
+          printLanguage: 'zpl',
+          labelSize: '4x6',
+        },
+      });
+      expect(createRes.statusCode).toBe(201);
+      const printerId = createRes.json().data.id as string;
+
+      const testRes = await app.inject({
+        method: 'POST',
+        url: `/api/v1/labels/printers/${printerId}/test-print`,
+        headers: {
+          'x-actor-id': operatorUserId,
+          'x-actor-role': 'picking_operator',
+        },
+      });
+      expect(testRes.statusCode).toBe(201);
+      expect(testRes.json().data.status).toBe('completed');
+      expect(testRes.json().data.entityType).toBe('printer_test');
+    });
   });
 });

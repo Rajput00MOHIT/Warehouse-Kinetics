@@ -247,4 +247,103 @@ export class Wh14Service {
       estimatedInventoryValuation: Number(valRes.rows[0]?.valuation ?? 0),
     };
   }
+
+  async getControlTower(principal: RequestPrincipal, warehouseId: string) {
+    assertWarehouseScope(principal, warehouseId);
+    if (!this.pool) {
+      throw new AppError({
+        statusCode: 503,
+        code: 'SERVICE_UNAVAILABLE',
+        message: 'Database is not configured.',
+      });
+    }
+
+    const safeCount = async (sql: string, params: unknown[]): Promise<number> => {
+      try {
+        const res = await this.pool!.query<{ cnt: string }>(sql, params);
+        return Number(res.rows[0]?.cnt ?? 0);
+      } catch (err) {
+        const pgCode = (err as { code?: string })?.code;
+        if (pgCode === '42P01' || pgCode === '42703') return 0;
+        throw err;
+      }
+    };
+
+    const [
+      pendingAdjustments,
+      pendingDiscrepancies,
+      pendingCycleCounts,
+      pendingContracts,
+      activeShifts,
+      pendingWorkItems,
+      under4h,
+      hours4to24,
+      over24h,
+    ] = await Promise.all([
+      safeCount(
+        `SELECT COUNT(*)::text AS cnt FROM inventory_adjustments WHERE warehouse_id = $1 AND status = 'pending_approval'`,
+        [warehouseId],
+      ),
+      safeCount(
+        `SELECT COUNT(*)::text AS cnt
+         FROM receipt_discrepancies rd
+         JOIN receipts r ON r.id = rd.receipt_id
+         WHERE r.warehouse_id = $1 AND rd.resolution_status = 'pending'`,
+        [warehouseId],
+      ),
+      safeCount(
+        `SELECT COUNT(*)::text AS cnt FROM cycle_count_sessions WHERE warehouse_id = $1 AND status = 'pending_approval'`,
+        [warehouseId],
+      ),
+      safeCount(
+        `SELECT COUNT(*)::text AS cnt
+         FROM client_contracts cc
+         JOIN client_warehouse_allocations cwa ON cwa.client_id = cc.client_id
+         WHERE cwa.warehouse_id = $1 AND cc.status = 'pending_approval'`,
+        [warehouseId],
+      ),
+      safeCount(
+        `SELECT COUNT(*)::text AS cnt FROM labour_schedules WHERE warehouse_id = $1 AND status IN ('scheduled', 'active')`,
+        [warehouseId],
+      ),
+      safeCount(
+        `SELECT COUNT(*)::text AS cnt FROM work_items WHERE warehouse_id = $1 AND status IN ('pending', 'assigned', 'in_progress')`,
+        [warehouseId],
+      ),
+      safeCount(
+        `SELECT COUNT(*)::text AS cnt FROM damage_incidents WHERE warehouse_id = $1 AND status = 'open' AND created_at >= NOW() - INTERVAL '4 hours'`,
+        [warehouseId],
+      ),
+      safeCount(
+        `SELECT COUNT(*)::text AS cnt FROM damage_incidents WHERE warehouse_id = $1 AND status = 'open' AND created_at < NOW() - INTERVAL '4 hours' AND created_at >= NOW() - INTERVAL '24 hours'`,
+        [warehouseId],
+      ),
+      safeCount(
+        `SELECT COUNT(*)::text AS cnt FROM damage_incidents WHERE warehouse_id = $1 AND status = 'open' AND created_at < NOW() - INTERVAL '24 hours'`,
+        [warehouseId],
+      ),
+    ]);
+
+    return {
+      warehouseId,
+      roles: principal.roles,
+      approvalInbox: {
+        pendingAdjustments,
+        pendingDiscrepancies,
+        pendingCycleCounts,
+        pendingContracts,
+        totalPending: pendingAdjustments + pendingDiscrepancies + pendingCycleCounts + pendingContracts,
+      },
+      exceptionAgeing: {
+        under4h,
+        hours4to24,
+        over24h,
+        totalOpen: under4h + hours4to24 + over24h,
+      },
+      shiftHandover: {
+        activeShifts,
+        pendingWorkItems,
+      },
+    };
+  }
 }

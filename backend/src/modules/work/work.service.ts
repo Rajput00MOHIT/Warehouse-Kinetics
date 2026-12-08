@@ -118,6 +118,74 @@ export class WorkService {
     });
   }
 
+  public async getMyQueue(
+    principal: RequestPrincipal,
+    filters: {
+      warehouseId?: string | undefined;
+      status?: string | undefined;
+      includeEligible?: boolean | undefined;
+    },
+  ): Promise<WorkItem[]> {
+    const pool = this.requirePool();
+    const assigned = await this.listWorkItems(principal, {
+      warehouseId: filters.warehouseId,
+      status: filters.status,
+      assignedTo: principal.userId,
+    });
+
+    const allowedWarehouses = principal.hasGlobalWarehouseAccess
+      ? null
+      : new Set(principal.warehouseIds);
+
+    const filterScope = (items: WorkItem[]) =>
+      allowedWarehouses
+        ? items.filter((item) => allowedWarehouses.has(item.warehouseId))
+        : items;
+
+    const scopedAssigned = filterScope(assigned).filter(
+      (item) => item.status !== 'completed' && item.status !== 'cancelled',
+    );
+
+    if (!filters.includeEligible) {
+      return scopedAssigned;
+    }
+
+    let workerSkills = new Set<string>();
+    try {
+      const skillRes = await pool.query<{ skills: unknown; primary_role: string | null }>(
+        `SELECT skills, primary_role FROM worker_profiles WHERE user_id = $1 LIMIT 1`,
+        [principal.userId],
+      );
+      const row = skillRes.rows[0];
+      if (row) {
+        if (Array.isArray(row.skills)) {
+          for (const s of row.skills) {
+            if (typeof s === 'string') workerSkills.add(s);
+          }
+        }
+        if (row.primary_role) workerSkills.add(row.primary_role);
+      }
+    } catch {
+      // worker_profiles may not exist in minimal test DBs
+    }
+
+    const unassigned = await this.listWorkItems(principal, {
+      warehouseId: filters.warehouseId,
+      status: 'pending',
+      unassignedOnly: true,
+    });
+
+    const seenIds = new Set(scopedAssigned.map((i) => i.id));
+    const eligibleUnassigned = filterScope(unassigned).filter((item) => {
+      if (seenIds.has(item.id)) return false;
+      if (!item.requiredSkill) return true;
+      if (workerSkills.size === 0) return true;
+      return workerSkills.has(item.requiredSkill);
+    });
+
+    return [...scopedAssigned, ...eligibleUnassigned];
+  }
+
   public async getWorkItemDetail(
     principal: RequestPrincipal,
     id: string,

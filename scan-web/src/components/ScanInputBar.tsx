@@ -34,6 +34,7 @@ export function ScanInputBar({
   const [value, setValue] = useState('');
   const [cameraOpen, setCameraOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const lastSubmitRef = useRef<{ value: string; at: number } | null>(null);
 
   useEffect(() => {
     if (autoFocus && !busy && !cameraOpen) {
@@ -45,6 +46,16 @@ export function ScanInputBar({
     e.preventDefault();
     const trimmed = value.trim();
     if (!trimmed || busy) return;
+    const now = Date.now();
+    if (
+      lastSubmitRef.current &&
+      lastSubmitRef.current.value === trimmed &&
+      now - lastSubmitRef.current.at < 250
+    ) {
+      setValue('');
+      return;
+    }
+    lastSubmitRef.current = { value: trimmed, at: now };
     await onScan(trimmed);
     setValue('');
     inputRef.current?.focus();

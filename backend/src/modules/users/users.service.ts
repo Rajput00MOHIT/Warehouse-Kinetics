@@ -215,16 +215,17 @@ export class UsersService {
 
       await tx.query(
         `INSERT INTO users (
-           id, email, password_hash, full_name, department,
+           id, email, password_hash, full_name, employee_id, department,
            is_active, has_global_warehouse_access,
            must_change_password, temp_password_expires_at,
            invited_at, invited_by
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::timestamptz, $10::timestamptz, $11)`,
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::timestamptz, $11::timestamptz, $12)`,
         [
           userId,
           input.email.toLowerCase(),
           passwordHash,
           input.fullName,
+          input.employeeId ?? null,
           input.department ?? null,
           input.isActive,
           input.hasGlobalWarehouseAccess,
@@ -326,14 +327,17 @@ export class UsersService {
       await tx.query(
         `UPDATE users
          SET full_name = COALESCE($2, full_name),
-             department = CASE WHEN $3::boolean THEN $4 ELSE department END,
-             has_global_warehouse_access = $5,
-             is_active = COALESCE($6, is_active),
+             employee_id = CASE WHEN $3::boolean THEN $4 ELSE employee_id END,
+             department = CASE WHEN $5::boolean THEN $6 ELSE department END,
+             has_global_warehouse_access = $7,
+             is_active = COALESCE($8, is_active),
              updated_at = CURRENT_TIMESTAMP
          WHERE id = $1`,
         [
           userId,
           input.fullName ?? null,
+          input.employeeId !== undefined,
+          input.employeeId ?? null,
           input.department !== undefined,
           input.department ?? null,
           nextGlobal,

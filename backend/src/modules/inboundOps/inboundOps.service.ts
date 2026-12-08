@@ -17,6 +17,7 @@ import { withTransaction, type DbPool } from '../../db/connection.js';
 import type { RequestPrincipal } from '../../middleware/auth.js';
 import { AppError } from '../../utils/errors.js';
 import type { AuditActorContext } from '../wh01/wh01.service.js';
+import { validateBarcodeFormat } from '../wh03/wh03.barcode.utils.js';
 
 function toIso(v: Date | string): string {
   return v instanceof Date ? v.toISOString() : new Date(v).toISOString();
@@ -469,6 +470,16 @@ export class InboundOpsService {
     actor: AuditActorContext,
   ): Promise<InboundPallet> {
     this.assertWarehouseAccess(input.warehouseId, principal);
+    if (input.ssccCode) {
+      const ssccErr = validateBarcodeFormat(input.ssccCode, 'SSCC');
+      if (ssccErr) {
+        throw new AppError({
+          statusCode: 422,
+          code: 'VALIDATION_ERROR',
+          message: ssccErr,
+        });
+      }
+    }
     const pool = this.requirePool();
 
     return withTransaction(pool, async (tx) => {

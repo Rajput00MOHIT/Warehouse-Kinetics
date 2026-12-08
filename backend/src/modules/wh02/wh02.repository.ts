@@ -24,6 +24,10 @@ interface ClientRow {
   billing_email: string;
   billing_address: string;
   currency: string;
+  registered_address?: string | null;
+  description?: string | null;
+  payment_terms_days?: number | null;
+  sla_config?: Record<string, unknown> | null;
   allocation_count?: string | number;
   active_contract_count?: string | number;
   created_at: Date | string;
@@ -49,6 +53,9 @@ interface AllocationRow {
   warehouse_name?: string;
   ownership_rule: ClientWarehouseAllocation['ownershipRule'];
   is_active: boolean;
+  effective_from?: Date | string | null;
+  effective_to?: Date | string | null;
+  notes?: string | null;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -108,6 +115,10 @@ function mapClient(row: ClientRow): Client {
     billingEmail: row.billing_email,
     billingAddress: row.billing_address,
     currency: row.currency,
+    registeredAddress: row.registered_address ?? null,
+    description: row.description ?? null,
+    paymentTermsDays: row.payment_terms_days ?? null,
+    slaConfig: row.sla_config ?? {},
     ...(row.allocation_count !== undefined ? { allocationCount: Number(row.allocation_count) } : {}),
     ...(row.active_contract_count !== undefined
       ? { activeContractCount: Number(row.active_contract_count) }
@@ -139,6 +150,9 @@ function mapAllocation(row: AllocationRow): ClientWarehouseAllocation {
     ...(row.warehouse_name !== undefined ? { warehouseName: row.warehouse_name } : {}),
     ownershipRule: row.ownership_rule,
     isActive: row.is_active,
+    effectiveFrom: row.effective_from ? toIsoDate(row.effective_from) : null,
+    effectiveTo: row.effective_to ? toIsoDate(row.effective_to) : null,
+    notes: row.notes ?? null,
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
   };
@@ -276,28 +290,60 @@ export class Wh02Repository {
     data: Omit<Client, 'id' | 'createdAt' | 'updatedAt' | 'allocationCount' | 'activeContractCount'>,
   ): Promise<Client> {
     const id = randomUUID();
+    const hasExtended =
+      data.registeredAddress !== undefined ||
+      data.description !== undefined ||
+      data.paymentTermsDays !== undefined ||
+      data.slaConfig !== undefined;
     try {
-      const res = await db.query<ClientRow>(
-        `INSERT INTO clients (
-           id, code, legal_name, display_name, status,
-           tax_country, tax_id_type, tax_identifier,
-           billing_email, billing_address, currency
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-         RETURNING *`,
-        [
-          id,
-          data.code,
-          data.legalName,
-          data.displayName,
-          data.status,
-          data.taxCountry,
-          data.taxIdType,
-          data.taxIdentifier,
-          data.billingEmail,
-          data.billingAddress,
-          data.currency,
-        ],
-      );
+      const res = hasExtended
+        ? await db.query<ClientRow>(
+            `INSERT INTO clients (
+               id, code, legal_name, display_name, status,
+               tax_country, tax_id_type, tax_identifier,
+               billing_email, billing_address, currency,
+               registered_address, description, payment_terms_days, sla_config
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb)
+             RETURNING *`,
+            [
+              id,
+              data.code,
+              data.legalName,
+              data.displayName,
+              data.status,
+              data.taxCountry,
+              data.taxIdType,
+              data.taxIdentifier,
+              data.billingEmail,
+              data.billingAddress,
+              data.currency,
+              data.registeredAddress ?? null,
+              data.description ?? null,
+              data.paymentTermsDays ?? null,
+              JSON.stringify(data.slaConfig ?? {}),
+            ],
+          )
+        : await db.query<ClientRow>(
+            `INSERT INTO clients (
+               id, code, legal_name, display_name, status,
+               tax_country, tax_id_type, tax_identifier,
+               billing_email, billing_address, currency
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+             RETURNING *`,
+            [
+              id,
+              data.code,
+              data.legalName,
+              data.displayName,
+              data.status,
+              data.taxCountry,
+              data.taxIdType,
+              data.taxIdentifier,
+              data.billingEmail,
+              data.billingAddress,
+              data.currency,
+            ],
+          );
       return mapClient(res.rows[0]!);
     } catch (err) {
       handlePgError(err, `Client code "${data.code}" already exists.`);
@@ -396,29 +442,104 @@ export class Wh02Repository {
     clientId: string,
     warehouseId: string,
     ownershipRule: ClientWarehouseAllocation['ownershipRule'],
+    extra?: {
+      effectiveFrom?: string | null;
+      effectiveTo?: string | null;
+      notes?: string | null;
+    },
   ): Promise<ClientWarehouseAllocation> {
     const existing = await this.getAllocation(db, clientId, warehouseId);
+    const hasExtra =
+      extra?.effectiveFrom !== undefined ||
+      extra?.effectiveTo !== undefined ||
+      extra?.notes !== undefined;
     if (existing) {
-      await db.query(
-        `UPDATE client_warehouse_allocations
-         SET ownership_rule = $3, is_active = true, updated_at = CURRENT_TIMESTAMP
-         WHERE client_id = $1 AND warehouse_id = $2`,
-        [clientId, warehouseId, ownershipRule],
-      );
+      if (hasExtra) {
+        await db.query(
+          `UPDATE client_warehouse_allocations
+           SET ownership_rule = $3,
+               is_active = true,
+               effective_from = COALESCE($4::date, effective_from),
+               effective_to = COALESCE($5::date, effective_to),
+               notes = COALESCE($6, notes),
+               updated_at = CURRENT_TIMESTAMP
+           WHERE client_id = $1 AND warehouse_id = $2`,
+          [
+            clientId,
+            warehouseId,
+            ownershipRule,
+            extra?.effectiveFrom ?? null,
+            extra?.effectiveTo ?? null,
+            extra?.notes ?? null,
+          ],
+        );
+      } else {
+        await db.query(
+          `UPDATE client_warehouse_allocations
+           SET ownership_rule = $3, is_active = true, updated_at = CURRENT_TIMESTAMP
+           WHERE client_id = $1 AND warehouse_id = $2`,
+          [clientId, warehouseId, ownershipRule],
+        );
+      }
       return (await this.getAllocation(db, clientId, warehouseId))!;
     }
 
     const id = randomUUID();
     try {
       await db.query(
-        `INSERT INTO client_warehouse_allocations (id, client_id, warehouse_id, ownership_rule, is_active)
-         VALUES ($1,$2,$3,$4,true)`,
-        [id, clientId, warehouseId, ownershipRule],
+        hasExtra
+          ? `INSERT INTO client_warehouse_allocations (
+               id, client_id, warehouse_id, ownership_rule, is_active,
+               effective_from, effective_to, notes
+             ) VALUES ($1,$2,$3,$4,true,$5,$6,$7)`
+          : `INSERT INTO client_warehouse_allocations (id, client_id, warehouse_id, ownership_rule, is_active)
+             VALUES ($1,$2,$3,$4,true)`,
+        hasExtra
+          ? [
+              id,
+              clientId,
+              warehouseId,
+              ownershipRule,
+              extra?.effectiveFrom ?? null,
+              extra?.effectiveTo ?? null,
+              extra?.notes ?? null,
+            ]
+          : [id, clientId, warehouseId, ownershipRule],
       );
       return (await this.getAllocation(db, clientId, warehouseId))!;
     } catch (err) {
       handlePgError(err, 'Invalid client or warehouse for allocation.');
     }
+  }
+
+  public async deactivateAllocation(
+    db: SqlQueryable,
+    clientId: string,
+    warehouseId: string,
+  ): Promise<ClientWarehouseAllocation | null> {
+    await db.query(
+      `UPDATE client_warehouse_allocations
+       SET is_active = false, updated_at = CURRENT_TIMESTAMP
+       WHERE client_id = $1 AND warehouse_id = $2`,
+      [clientId, warehouseId],
+    );
+    return this.getAllocation(db, clientId, warehouseId);
+  }
+
+  public async hasClientWarehouseAccess(
+    db: SqlQueryable,
+    clientId: string,
+    warehouseIds: string[],
+  ): Promise<boolean> {
+    if (warehouseIds.length === 0) return false;
+    const res = await db.query<{ exists: boolean }>(
+      `SELECT EXISTS(
+         SELECT 1 FROM client_warehouse_allocations
+         WHERE client_id = $1 AND warehouse_id::text = ANY($2::text[])
+       ) AS exists`,
+      [clientId, warehouseIds],
+    );
+    return Boolean(res.rows[0]?.exists);
   }
 
   public async countWh01ClientReferences(db: SqlQueryable, clientId: string): Promise<number> {

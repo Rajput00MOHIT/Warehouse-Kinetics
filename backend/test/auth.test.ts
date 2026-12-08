@@ -5,6 +5,12 @@ import type { FastifyInstance } from 'fastify';
 import type { DbPool } from '../src/db/connection.js';
 import { runMigrations } from '../src/db/migrator.js';
 import { buildApp } from '../src/app.js';
+import {
+  buildOtpAuthUri,
+  generateTotpCode,
+  generateTotpSecret,
+  verifyTotpCode,
+} from '../src/modules/auth/mfa.js';
 import { hashPassword, verifyPassword } from '../src/modules/auth/password.js';
 import { headerTestPrincipalResolver } from './testAuthHelper.js';
 
@@ -276,5 +282,75 @@ describe('Module 00 Auth, Sessions, CSRF & Warehouse Scope', () => {
     });
     expect(prodRes.statusCode).toBe(401);
     await prodApp.close();
+  });
+
+  it('enrolls, verifies, enforces, and disables RFC 6238 TOTP MFA on login', async () => {
+    const secret = generateTotpSecret();
+    const now = Date.now();
+    const code = generateTotpCode(secret, now);
+    expect(code).toMatch(/^\d{6}$/);
+    expect(verifyTotpCode(secret, code, now)).toBe(true);
+    expect(verifyTotpCode(secret, '000000', now)).toBe(false);
+    expect(buildOtpAuthUri({ issuer: 'WarehouseKinetics', accountEmail: 'admin@test.local', secret })).toContain(
+      `secret=${secret}`,
+    );
+
+    await pool.query(
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS mfa_enabled BOOLEAN NOT NULL DEFAULT false`,
+    );
+    await pool.query(
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS mfa_totp_secret TEXT`,
+    );
+
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: 'admin@test.local', password: 'SecretPass123!' },
+    });
+    expect(loginRes.statusCode).toBe(200);
+    const { bearerToken, csrfToken } = loginRes.json().data;
+
+    const enrollRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/mfa/enroll',
+      headers: { authorization: `Bearer ${bearerToken}`, 'x-csrf-token': csrfToken },
+    });
+    expect(enrollRes.statusCode).toBe(200);
+    const enrolledSecret = enrollRes.json().data.secret as string;
+
+    const verifyRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/mfa/verify-enroll',
+      headers: { authorization: `Bearer ${bearerToken}`, 'x-csrf-token': csrfToken },
+      payload: { totpCode: generateTotpCode(enrolledSecret) },
+    });
+    expect(verifyRes.statusCode).toBe(200);
+    expect(verifyRes.json().data.mfaEnabled).toBe(true);
+
+    // Login without totpCode is rejected
+    const blockedLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: 'admin@test.local', password: 'SecretPass123!' },
+    });
+    expect(blockedLogin.statusCode).toBe(401);
+
+    // Login with valid totpCode succeeds
+    const okLogin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: 'admin@test.local', password: 'SecretPass123!', totpCode: generateTotpCode(enrolledSecret) },
+    });
+    expect(okLogin.statusCode).toBe(200);
+
+    // Disable MFA
+    const disableRes = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/mfa/disable',
+      headers: { authorization: `Bearer ${okLogin.json().data.bearerToken}`, 'x-csrf-token': okLogin.json().data.csrfToken },
+      payload: { totpCode: generateTotpCode(enrolledSecret) },
+    });
+    expect(disableRes.statusCode).toBe(200);
+    expect(disableRes.json().data.mfaEnabled).toBe(false);
   });
 });

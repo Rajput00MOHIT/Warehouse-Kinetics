@@ -3,6 +3,7 @@ import type {
   AuthSessionData,
   BarcodeLookupQuery,
   BarcodeLookupResult,
+  Client,
   CompatibilityCheckRequest,
   CompatibilityCheckResult,
   ConfirmPickInput,
@@ -31,6 +32,7 @@ import type {
   PickTaskVersionInput,
   PickTaskZoneSegment,
   PickWave,
+  Product,
   ProductIntelligenceBundle,
   PutawayPlacement,
   PutawayTask,
@@ -38,6 +40,8 @@ import type {
   ReceiveRmaLineInput,
   ReplenishmentRecommendation,
   ReturnReceipt,
+  ScanOnboardBarcodeRequest,
+  ScanOnboardBarcodeResult,
   RmaRequest,
   Receipt,
   ReceiptDetail,
@@ -167,6 +171,32 @@ export async function getProductIntelligence(
   productId: string,
 ): Promise<ProductIntelligenceBundle> {
   return apiFetch(`/api/v1/products/${productId}/intelligence`);
+}
+
+export async function listClientsScan(): Promise<{ items: Client[] }> {
+  return apiFetch('/api/v1/clients?page=1&pageSize=100&allocatedToMyWarehouses=true');
+}
+
+export async function searchProductsScan(
+  clientId: string,
+  search: string,
+): Promise<{ items: Product[] }> {
+  const qs = new URLSearchParams({
+    page: '1',
+    pageSize: '20',
+    clientId,
+    ...(search.trim() ? { search: search.trim() } : {}),
+  });
+  return apiFetch(`/api/v1/products?${qs.toString()}`);
+}
+
+export async function scanOnboardBarcode(
+  input: ScanOnboardBarcodeRequest,
+): Promise<ScanOnboardBarcodeResult> {
+  return apiFetch('/api/v1/products/scan-onboard', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
 }
 
 export async function listCapacityLocations(

@@ -20,6 +20,8 @@ export function LoginPage() {
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [showTotpField, setShowTotpField] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -43,15 +45,18 @@ export function LoginPage() {
     setSubmitting(true);
     setFormError(null);
     try {
-      await login(trimmedEmail, password);
+      await login(trimmedEmail, password, totpCode.trim() || undefined);
     } catch (err: unknown) {
-      if (err instanceof ApiClientError) {
-        setFormError(err.message);
-      } else if (err instanceof Error) {
-        setFormError(err.message);
-      } else {
-        setFormError('Unable to sign in. Please try again.');
+      const msg =
+        err instanceof ApiClientError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Unable to sign in. Please try again.';
+      if (/mfa|totp/i.test(msg)) {
+        setShowTotpField(true);
       }
+      setFormError(msg);
     } finally {
       setSubmitting(false);
     }
@@ -170,6 +175,23 @@ export function LoginPage() {
                     </button>
                   </div>
                 </FormField>
+
+                {showTotpField ? (
+                  <FormField id="login-totp" label="Authenticator Code (6-digit TOTP)" required>
+                    <Input
+                      id="login-totp"
+                      name="totpCode"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      placeholder="123456"
+                      maxLength={8}
+                      value={totpCode}
+                      onChange={(e) => setTotpCode(e.target.value)}
+                      disabled={submitting}
+                    />
+                  </FormField>
+                ) : null}
 
                 <Button
                   type="submit"

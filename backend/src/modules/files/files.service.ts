@@ -5,7 +5,7 @@ import { INTERNAL_ROLES, type Role } from '@ops/contracts';
 import type { DbPool } from '../../db/connection.js';
 import type { RequestPrincipal } from '../../middleware/auth.js';
 import { AppError } from '../../utils/errors.js';
-import { LocalDiskStorageAdapter, type StorageAdapter } from './storage.adapter.js';
+import { createDefaultStorageAdapter, type StorageAdapter } from './storage.adapter.js';
 
 export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -197,7 +197,7 @@ export class FilesService {
     private readonly pool: DbPool | null,
     adapter?: StorageAdapter,
   ) {
-    this.adapter = adapter ?? new LocalDiskStorageAdapter();
+    this.adapter = adapter ?? createDefaultStorageAdapter();
   }
 
   private requirePool(): DbPool {

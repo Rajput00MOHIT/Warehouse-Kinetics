@@ -68,13 +68,13 @@ export function registerWorkRoutes(app: FastifyInstance, pool: DbPool | null): v
 
   app.get(
     '/api/v1/work/my-queue',
-    { preHandler: requireRole(WH07_EXECUTE_ROLES) },
+    { preHandler: requireRole(WH07_READ_ROLES) },
     async (request) => {
-      const q = request.query as { warehouseId?: string; status?: string };
-      const data = await service.listWorkItems(request.principal!, {
+      const q = request.query as { warehouseId?: string; status?: string; includeEligible?: string };
+      const data = await service.getMyQueue(request.principal!, {
         warehouseId: q.warehouseId ? UuidSchema.parse(q.warehouseId) : undefined,
         status: q.status,
-        assignedTo: request.principal!.userId,
+        includeEligible: q.includeEligible === 'true',
       });
       return { success: true, data, meta: buildMeta(request) };
     },

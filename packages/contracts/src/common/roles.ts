@@ -75,6 +75,11 @@ export const WH03_IMPORT_ROLES: readonly Role[] = [
   'inventory_controller',
 ];
 
+export const WH03_GLOBAL_TEMPLATE_WRITE_ROLES: readonly Role[] = [
+  'warehouse_admin',
+  'warehouse_manager',
+];
+
 export const WH04_READ_ROLES: readonly Role[] = [
   'warehouse_admin',
   'warehouse_owner',

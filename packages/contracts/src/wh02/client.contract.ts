@@ -30,6 +30,10 @@ export const ClientSchema = z.object({
   billingEmail: z.string().email(),
   billingAddress: z.string().min(4).max(500),
   currency: z.string().length(3),
+  registeredAddress: z.string().nullable().optional(),
+  description: z.string().nullable().optional(),
+  paymentTermsDays: z.number().int().min(0).nullable().optional(),
+  slaConfig: z.record(z.unknown()).optional(),
   allocationCount: z.number().int().min(0).optional(),
   activeContractCount: z.number().int().min(0).optional(),
   createdAt: IsoTimestampSchema,
@@ -66,6 +70,10 @@ export const CreateClientSchema = z
     billingEmail: z.string().trim().email(),
     billingAddress: z.string().trim().min(4).max(500),
     currency: z.string().trim().toUpperCase().length(3).default('INR'),
+    registeredAddress: z.string().trim().max(500).nullable().optional(),
+    description: z.string().trim().max(500).nullable().optional(),
+    paymentTermsDays: z.coerce.number().int().min(0).max(365).nullable().optional(),
+    slaConfig: z.record(z.unknown()).optional(),
   })
   .superRefine(validateTaxFields);
 export type CreateClientInput = z.infer<typeof CreateClientSchema>;
@@ -80,6 +88,10 @@ export const UpdateClientSchema = z
     billingEmail: z.string().trim().email().optional(),
     billingAddress: z.string().trim().min(4).max(500).optional(),
     currency: z.string().trim().toUpperCase().length(3).optional(),
+    registeredAddress: z.string().trim().max(500).nullable().optional(),
+    description: z.string().trim().max(500).nullable().optional(),
+    paymentTermsDays: z.coerce.number().int().min(0).max(365).nullable().optional(),
+    slaConfig: z.record(z.unknown()).optional(),
   })
   .superRefine(validateTaxFields);
 export type UpdateClientInput = z.infer<typeof UpdateClientSchema>;
@@ -129,6 +141,9 @@ export const ClientWarehouseAllocationSchema = z.object({
   warehouseName: z.string().optional(),
   ownershipRule: AllocationOwnershipRuleSchema,
   isActive: z.boolean(),
+  effectiveFrom: z.string().nullable().optional(),
+  effectiveTo: z.string().nullable().optional(),
+  notes: z.string().nullable().optional(),
   createdAt: IsoTimestampSchema,
   updatedAt: IsoTimestampSchema,
 });
@@ -137,8 +152,41 @@ export type ClientWarehouseAllocation = z.infer<typeof ClientWarehouseAllocation
 export const CreateClientAllocationSchema = z.object({
   warehouseId: UuidSchema,
   ownershipRule: AllocationOwnershipRuleSchema.default('shared_allowed'),
+  effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  effectiveTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  notes: z.string().trim().max(300).nullable().optional(),
 });
 export type CreateClientAllocationInput = z.infer<typeof CreateClientAllocationSchema>;
+
+export const ClientReadinessIssueSchema = z.object({
+  code: z.string(),
+  category: z.enum(['identity', 'allocations', 'contracts', 'rate_rules', 'contacts', 'products']),
+  severity: z.enum(['blocking', 'warning', 'informational']),
+  message: z.string(),
+  whyItMatters: z.string(),
+  recommendedCorrection: z.string(),
+});
+export type ClientReadinessIssue = z.infer<typeof ClientReadinessIssueSchema>;
+
+export const ClientReadinessReportSchema = z.object({
+  clientId: UuidSchema,
+  clientCode: z.string(),
+  status: ClientStatusSchema,
+  canActivate: z.boolean(),
+  blockingCount: z.number().int().min(0),
+  warningCount: z.number().int().min(0),
+  informationalCount: z.number().int().min(0),
+  categories: z.object({
+    identity: z.boolean(),
+    allocations: z.boolean(),
+    contracts: z.boolean(),
+    rateRules: z.boolean(),
+    contacts: z.boolean(),
+    products: z.boolean(),
+  }),
+  issues: z.array(ClientReadinessIssueSchema),
+});
+export type ClientReadinessReport = z.infer<typeof ClientReadinessReportSchema>;
 
 export const ClientResponseSchema = createApiSuccessSchema(ClientSchema);
 export const ClientListResponseSchema = createApiSuccessSchema(

@@ -7,6 +7,15 @@ import { headerTestPrincipalResolver } from './testAuthHelper.js';
 
 const hasLiveDb = Boolean(process.env.DATABASE_URL);
 
+function makeEan13(prefix12: string): string {
+  const digits = prefix12.replace(/\D/g, '').padEnd(12, '0').slice(0, 12);
+  let sum = 0;
+  for (let i = 0; i < 12; i += 1) {
+    sum += Number(digits[i]) * (i % 2 === 0 ? 1 : 3);
+  }
+  return `${digits}${(10 - (sum % 10)) % 10}`;
+}
+
 describe.skipIf(!hasLiveDb)('WH-03 Live PostgreSQL Migration & Product Master Integration', () => {
   let pool: DbPool;
   let app: FastifyInstance;
@@ -56,7 +65,7 @@ describe.skipIf(!hasLiveDb)('WH-03 Live PostgreSQL Migration & Product Master In
         name: 'Live PG Product',
         baseUom: 'unit',
         primaryBarcode: {
-          barcodeValue: `89099${suffix}`,
+          barcodeValue: makeEan13(`89099${Date.now().toString().slice(-7)}`),
           barcodeType: 'EAN13',
         },
       },
@@ -70,7 +79,7 @@ describe.skipIf(!hasLiveDb)('WH-03 Live PostgreSQL Migration & Product Master In
       url: `/api/v1/products/${productId}/barcodes`,
       payload: {
         uomCode: 'unit',
-        barcodeValue: `89088${suffix}`,
+        barcodeValue: makeEan13(`89088${Date.now().toString().slice(-7)}`),
         barcodeType: 'EAN13',
         isPrimary: true,
       },
@@ -91,7 +100,7 @@ describe.skipIf(!hasLiveDb)('WH-03 Live PostgreSQL Migration & Product Master In
   it('commits CSV bulk import atomically on live PostgreSQL and rolls back on conflict', async () => {
     const csvContent = [
       'skuCode,name,baseUom,uomCode,uomMultiplier,barcodeValue,barcodeType,isPrimaryBarcode',
-      `PGIMP-1-${suffix},Live Import One,unit,unit,,890771${suffix},EAN13,true`,
+      `PGIMP-1-${suffix},Live Import One,unit,unit,,${makeEan13(`890771${Date.now().toString().slice(-6)}`)},EAN13,true`,
       `PGIMP-2-${suffix},Live Import Two,unit,carton,10,890772${suffix},CODE128,true`,
     ].join('\n');
 

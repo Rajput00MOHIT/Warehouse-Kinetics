@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { IsoTimestampSchema, UuidSchema } from '../common/identifiers.js';
+import { ProductUomCodeSchema, ProductUomSchema } from './product.contract.js';
 
 export const ProductTypeSchema = z.enum(['standard', 'variant', 'kit', 'catch_weight']);
 export type ProductType = z.infer<typeof ProductTypeSchema>;
@@ -34,6 +35,8 @@ export const ProductPackagingLevelSchema = z.object({
   isStackable: z.boolean(),
   keepUpright: z.boolean(),
   status: z.enum(['active', 'inactive']),
+  linkedUomCode: ProductUomCodeSchema.nullable().optional(),
+  uomSource: z.enum(['uom_derived', 'manual']).optional(),
   version: z.number().int().positive(),
   createdAt: IsoTimestampSchema,
   updatedAt: IsoTimestampSchema,
@@ -43,7 +46,8 @@ export type ProductPackagingLevel = z.infer<typeof ProductPackagingLevelSchema>;
 export const CreatePackagingLevelSchema = z.object({
   packagingLevel: PackagingLevelTypeSchema,
   parentPackagingId: UuidSchema.nullable().optional(),
-  childQty: z.coerce.number().positive().max(1000000),
+  linkedUomCode: ProductUomCodeSchema.nullable().optional(),
+  childQty: z.coerce.number().positive().max(1000000).optional(),
   tiPerLayer: z.coerce.number().int().positive().nullable().optional(),
   hiLayers: z.coerce.number().int().positive().nullable().optional(),
   lengthCm: z.coerce.number().positive().nullable().optional(),
@@ -123,6 +127,18 @@ export const ProductQualityIssueSchema = z.object({
 });
 export type ProductQualityIssue = z.infer<typeof ProductQualityIssueSchema>;
 
+export const WorkflowReadinessSchema = z.object({
+  master: z.boolean(),
+  receiving: z.boolean(),
+  scanning: z.boolean(),
+  putaway: z.boolean(),
+  tracking: z.boolean(),
+  picking: z.boolean(),
+  cartonization3D: z.boolean(),
+  dispatch: z.boolean(),
+});
+export type WorkflowReadiness = z.infer<typeof WorkflowReadinessSchema>;
+
 export const ProductQualityReportSchema = z.object({
   productId: UuidSchema,
   skuCode: z.string(),
@@ -132,6 +148,7 @@ export const ProductQualityReportSchema = z.object({
   informationalCount: z.number().int().nonnegative(),
   canActivate: z.boolean(),
   canCartonize3D: z.boolean(),
+  workflowReadiness: WorkflowReadinessSchema.optional(),
   issues: z.array(ProductQualityIssueSchema),
 });
 export type ProductQualityReport = z.infer<typeof ProductQualityReportSchema>;
@@ -164,6 +181,7 @@ export const ProductIntelligenceBundleSchema = z.object({
   name: z.string(),
   status: z.string(),
   attributes: ProductIntelligenceAttributesSchema,
+  uoms: z.array(ProductUomSchema).optional(),
   packagingLevels: z.array(ProductPackagingLevelSchema),
   qualityReport: ProductQualityReportSchema,
 });

@@ -9,6 +9,8 @@ import type {
   CycleCountSession,
   CycleCountSessionActionInput,
   CycleCountSessionDetail,
+  GlobalAvailabilityItem,
+  GlobalAvailabilityQuery,
   InventoryAdjustment,
   InventoryBalance,
   InventoryBalanceListQuery,
@@ -130,6 +132,19 @@ export class Wh06Service {
       return { items: [], totalItems: 0 };
     }
     return this.repo.listBalances(pool, query, warehouseIds);
+  }
+
+  async listGlobalAvailability(
+    query: GlobalAvailabilityQuery,
+    principal: RequestPrincipal,
+  ): Promise<{ items: GlobalAvailabilityItem[]; totalItems: number }> {
+    assertHasRole(principal, WH06_READ_ROLES);
+    const pool = this.requirePool();
+    const warehouseIds = getEffectiveWarehouseIds(principal, query.warehouseId);
+    if (warehouseIds !== undefined && warehouseIds.length === 0) {
+      return { items: [], totalItems: 0 };
+    }
+    return this.repo.listGlobalAvailability(pool, query, warehouseIds);
   }
 
   async listLedgerEntries(

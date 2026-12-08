@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type {
+  GlobalAvailabilityItem,
+  GlobalAvailabilityQuery,
   InventoryBalance,
   InventoryBalanceListQuery,
   InventoryLedgerEntry,
@@ -273,6 +275,183 @@ export class Wh06Repository {
     );
 
     return { items: rowsRes.rows.map(mapBalance), totalItems };
+  }
+
+  async listGlobalAvailability(
+    db: SqlQueryable,
+    query: GlobalAvailabilityQuery,
+    warehouseIds?: string[],
+  ): Promise<{ items: GlobalAvailabilityItem[]; totalItems: number }> {
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    let idx = 1;
+
+    if (warehouseIds !== undefined) {
+      if (warehouseIds.length === 0) return { items: [], totalItems: 0 };
+      conditions.push(`ib.warehouse_id = ANY($${idx++})`);
+      params.push(warehouseIds);
+    }
+    if (query.warehouseId) {
+      conditions.push(`ib.warehouse_id = $${idx++}`);
+      params.push(query.warehouseId);
+    }
+    if (query.clientId) {
+      conditions.push(`ib.client_id = $${idx++}`);
+      params.push(query.clientId);
+    }
+    if (query.productId) {
+      conditions.push(`ib.product_id = $${idx++}`);
+      params.push(query.productId);
+    }
+    if (query.locationId) {
+      conditions.push(`ib.location_id = $${idx++}`);
+      params.push(query.locationId);
+    }
+
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const balRes = await db.query<{
+      warehouse_id: string;
+      client_id: string;
+      product_id: string;
+      sku_code: string;
+      product_name: string;
+      base_uom: string;
+      on_hand_qty_base: string | number;
+      available_qty_base: string | number;
+      reserved_qty_base: string | number;
+      blocked_qty_base: string | number;
+      damaged_qty_base: string | number;
+      expired_qty_base: string | number;
+      qc_qty_base: string | number;
+    }>(
+      `SELECT ib.warehouse_id,
+              ib.client_id,
+              ib.product_id,
+              p.sku_code,
+              p.name AS product_name,
+              p.base_uom,
+              COALESCE(SUM(ib.on_hand_qty_base), 0) AS on_hand_qty_base,
+              COALESCE(SUM(CASE
+                WHEN ib.stock_state = 'available' AND (ib.expiry_date IS NULL OR ib.expiry_date > CURRENT_DATE)
+                THEN GREATEST(0, ib.on_hand_qty_base - ib.reserved_qty_base)
+                ELSE 0
+              END), 0) AS available_qty_base,
+              COALESCE(SUM(ib.reserved_qty_base), 0) AS reserved_qty_base,
+              COALESCE(SUM(CASE WHEN ib.stock_state = 'blocked' THEN ib.on_hand_qty_base ELSE 0 END), 0) AS blocked_qty_base,
+              COALESCE(SUM(CASE WHEN ib.stock_state = 'damaged' THEN ib.on_hand_qty_base ELSE 0 END), 0) AS damaged_qty_base,
+              COALESCE(SUM(CASE WHEN ib.stock_state = 'available' AND ib.expiry_date IS NOT NULL AND ib.expiry_date <= CURRENT_DATE THEN ib.on_hand_qty_base ELSE 0 END), 0) AS expired_qty_base,
+              COALESCE(SUM(CASE WHEN ib.stock_state = 'quarantined' THEN ib.on_hand_qty_base ELSE 0 END), 0) AS qc_qty_base
+       FROM inventory_balances ib
+       JOIN products p ON p.id = ib.product_id
+       ${where}
+       GROUP BY ib.warehouse_id, ib.client_id, ib.product_id, p.sku_code, p.name, p.base_uom
+       ORDER BY p.sku_code ASC`,
+      params,
+    );
+
+    const ledgerWhere = where.replaceAll('ib.', 'ile.');
+    const ledgerRes = await db.query<{
+      warehouse_id: string;
+      client_id: string;
+      product_id: string;
+      ledger_on_hand: string | number;
+    }>(
+      `SELECT ile.warehouse_id, ile.client_id, ile.product_id,
+              COALESCE(SUM(ile.qty_delta_base), 0) AS ledger_on_hand
+       FROM inventory_ledger_entries ile
+       ${ledgerWhere}
+       GROUP BY ile.warehouse_id, ile.client_id, ile.product_id`,
+      params,
+    );
+    const ledgerMap = new Map(
+      ledgerRes.rows.map((r) => [`${r.warehouse_id}:${r.client_id}:${r.product_id}`, toNum(r.ledger_on_hand)]),
+    );
+
+    const pickedMap = new Map<string, number>();
+    if (!query.locationId) {
+      try {
+        const pickRes = await db.query<{
+          warehouse_id: string;
+          client_id: string;
+          product_id: string;
+          picked_qty: string | number;
+        }>(
+          `SELECT ptl.warehouse_id, ptl.client_id, ptl.product_id,
+                  COALESCE(SUM(ptl.picked_base_qty), 0) AS picked_qty
+           FROM pick_task_lines ptl
+           WHERE ptl.status IN ('in_progress', 'picked', 'completed')
+           GROUP BY ptl.warehouse_id, ptl.client_id, ptl.product_id`,
+        );
+        for (const r of pickRes.rows) {
+          pickedMap.set(`${r.warehouse_id}:${r.client_id}:${r.product_id}`, toNum(r.picked_qty));
+        }
+      } catch (err) {
+        const pgCode = (err as { code?: string })?.code;
+        if (pgCode !== '42P01') throw err;
+      }
+    }
+
+    const stagedMap = new Map<string, number>();
+    if (!query.locationId) {
+      try {
+        const stageRes = await db.query<{
+          warehouse_id: string;
+          client_id: string;
+          product_id: string;
+          staged_qty: string | number;
+        }>(
+          `SELECT pp.warehouse_id, ppi.client_id, ppi.product_id,
+                  COALESCE(SUM(ppi.packed_qty_base), 0) AS staged_qty
+           FROM pack_package_items ppi
+           JOIN pack_packages pp ON pp.id = ppi.package_id
+           WHERE pp.status = 'sealed' AND ppi.is_voided = false
+           GROUP BY pp.warehouse_id, ppi.client_id, ppi.product_id`,
+        );
+        for (const r of stageRes.rows) {
+          stagedMap.set(`${r.warehouse_id}:${r.client_id}:${r.product_id}`, toNum(r.staged_qty));
+        }
+      } catch (err) {
+        const pgCode = (err as { code?: string })?.code;
+        if (pgCode !== '42P01') throw err;
+      }
+    }
+
+    let allItems: GlobalAvailabilityItem[] = balRes.rows.map((r) => {
+      const key = `${r.warehouse_id}:${r.client_id}:${r.product_id}`;
+      const onHandQtyBase = roundQty(toNum(r.on_hand_qty_base));
+      const ledgerOnHandQtyBase = roundQty(ledgerMap.get(key) ?? 0);
+      const ledgerVarianceBase = roundQty(onHandQtyBase - ledgerOnHandQtyBase);
+      return {
+        warehouseId: r.warehouse_id,
+        clientId: r.client_id,
+        productId: r.product_id,
+        skuCode: r.sku_code,
+        productName: r.product_name,
+        baseUom: r.base_uom,
+        onHandQtyBase,
+        availableQtyBase: roundQty(toNum(r.available_qty_base)),
+        reservedQtyBase: roundQty(toNum(r.reserved_qty_base)),
+        blockedQtyBase: roundQty(toNum(r.blocked_qty_base)),
+        damagedQtyBase: roundQty(toNum(r.damaged_qty_base)),
+        expiredQtyBase: roundQty(toNum(r.expired_qty_base)),
+        qcQtyBase: roundQty(toNum(r.qc_qty_base)),
+        pickedQtyBase: roundQty(pickedMap.get(key) ?? 0),
+        stagedQtyBase: roundQty(stagedMap.get(key) ?? 0),
+        ledgerOnHandQtyBase,
+        ledgerVarianceBase,
+        isLedgerReconciled: Math.abs(ledgerVarianceBase) <= 0.0001,
+      };
+    });
+
+    if (query.onlyDiscrepancies) {
+      allItems = allItems.filter((item) => !item.isLedgerReconciled);
+    }
+
+    const totalItems = allItems.length;
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 25;
+    const offset = (page - 1) * pageSize;
+    return { items: allItems.slice(offset, offset + pageSize), totalItems };
   }
 
   async listLedgerEntries(

@@ -224,3 +224,99 @@ export const ConnectorResponseSchema = createApiSuccessSchema(IntegrationConnect
 export const ConnectorsListResponseSchema = createPaginatedResponseSchema(IntegrationConnectorSchema);
 export const InboundEventsListResponseSchema = createPaginatedResponseSchema(IntegrationInboundEventSchema);
 export const OutboxListResponseSchema = createPaginatedResponseSchema(IntegrationOutboxItemSchema);
+
+export const DomainEventCatalogEntrySchema = z.object({
+  eventType: z.string(),
+  eventVersion: z.number().int().positive(),
+  aggregateType: z.string(),
+  idempotencyKeyTemplate: z.string(),
+  description: z.string(),
+});
+export type DomainEventCatalogEntry = z.infer<typeof DomainEventCatalogEntrySchema>;
+
+export const DomainEventEnvelopeSchema = z.object({
+  eventId: UuidSchema,
+  eventType: z.string(),
+  eventVersion: z.number().int().positive(),
+  aggregateType: z.string(),
+  aggregateId: UuidSchema,
+  idempotencyKey: z.string().min(1).max(128),
+  correlationId: z.string().min(1).max(128),
+  causationId: z.string().min(1).max(128).nullable(),
+  occurredAt: IsoTimestampSchema,
+  payload: z.record(z.unknown()),
+});
+export type DomainEventEnvelope = z.infer<typeof DomainEventEnvelopeSchema>;
+
+export const WMS_EVENT_CATALOG: readonly DomainEventCatalogEntry[] = [
+  {
+    eventType: 'inbound.receipt.completed',
+    eventVersion: 1,
+    aggregateType: 'receipt',
+    idempotencyKeyTemplate: 'wh04-receipt-complete:{receiptId}:v{version}',
+    description: 'Emitted when a GRN receipt is completed and lines move to awaiting_putaway.',
+  },
+  {
+    eventType: 'putaway.placement.posted',
+    eventVersion: 1,
+    aggregateType: 'putaway_placement',
+    idempotencyKeyTemplate: 'wh05-place-{placementId}',
+    description: 'Emitted when putaway placement commits to WH-06 inventory ledger.',
+  },
+  {
+    eventType: 'inventory.adjustment.approved',
+    eventVersion: 1,
+    aggregateType: 'inventory_adjustment',
+    idempotencyKeyTemplate: 'wh06-adj-{adjustmentId}',
+    description: 'Emitted when a non-self inventory adjustment posts to the ledger.',
+  },
+  {
+    eventType: 'order.allocated',
+    eventVersion: 1,
+    aggregateType: 'outbound_order',
+    idempotencyKeyTemplate: 'wh08-order-alloc:{orderId}:v{version}',
+    description: 'Emitted when stock reservations are committed for an outbound order.',
+  },
+  {
+    eventType: 'picking.task.completed',
+    eventVersion: 1,
+    aggregateType: 'pick_task',
+    idempotencyKeyTemplate: 'wh09-pick-complete:{taskId}',
+    description: 'Emitted when all pick lines for a task are confirmed.',
+  },
+  {
+    eventType: 'packing.package.sealed',
+    eventVersion: 1,
+    aggregateType: 'pack_package',
+    idempotencyKeyTemplate: 'wh10-pkg-seal:{packageId}',
+    description: 'Emitted when an outbound LPN carton is sealed for dispatch.',
+  },
+  {
+    eventType: 'dispatch.manifest.dispatched',
+    eventVersion: 1,
+    aggregateType: 'dispatch_manifest',
+    idempotencyKeyTemplate: 'wh11-dispatch:{manifestId}',
+    description: 'Emitted when a dispatch manifest departs the dock.',
+  },
+  {
+    eventType: 'returns.rma.received',
+    eventVersion: 1,
+    aggregateType: 'rma',
+    idempotencyKeyTemplate: 'wh12-rma-receive:{rmaId}',
+    description: 'Emitted when returned goods are physically received into quarantine.',
+  },
+  {
+    eventType: 'cycle_count.session.approved',
+    eventVersion: 1,
+    aggregateType: 'cycle_count_session',
+    idempotencyKeyTemplate: 'wh06-cc-approve:{sessionId}',
+    description: 'Emitted when cycle count variance postings complete.',
+  },
+  {
+    eventType: 'billing.invoice.issued',
+    eventVersion: 1,
+    aggregateType: 'billing_invoice',
+    idempotencyKeyTemplate: 'wh13-invoice-issue:{invoiceId}',
+    description: 'Emitted when a 3PL client invoice is finalized and issued.',
+  },
+];

@@ -29,10 +29,31 @@ interface HomeCounts {
   billingRunsTotal: number;
 }
 
+interface ControlTowerData {
+  approvalInbox: {
+    pendingAdjustments: number;
+    pendingDiscrepancies: number;
+    pendingCycleCounts: number;
+    pendingContracts: number;
+    totalPending: number;
+  };
+  exceptionAgeing: {
+    under4h: number;
+    hours4to24: number;
+    over24h: number;
+    totalOpen: number;
+  };
+  shiftHandover: {
+    activeShifts: number;
+    pendingWorkItems: number;
+  };
+}
+
 export function DashboardPage() {
   const { user, hasAnyRole } = useAuth();
   const { selectedWarehouseId, selectedWarehouse } = useWarehouse();
   const [counts, setCounts] = useState<HomeCounts | null>(null);
+  const [controlTower, setControlTower] = useState<ControlTowerData | null>(null);
 
   const roles = user?.roles ?? [];
   const isOperator = roles.some((r) => r === 'picking_operator' || r === 'receiving_operator');
@@ -58,7 +79,8 @@ export function DashboardPage() {
       apiFetch<{ pagination?: { totalItems?: number } }>(`/api/v1/damage/incidents?warehouseId=${wh}&page=1&pageSize=1`).catch(() => null),
       apiFetch<{ pagination?: { totalItems?: number } }>(`/api/v1/clients?warehouseId=${wh}&page=1&pageSize=1`).catch(() => null),
       apiFetch<{ pagination?: { totalItems?: number } }>(`/api/v1/billing/runs?warehouseId=${wh}&page=1&pageSize=1`).catch(() => null),
-    ]).then(([inb, put, ord, pck, pak, dsp, dmg, cli, bil]) => {
+      apiFetch<ControlTowerData>(`/api/v1/reports/control-tower?warehouseId=${wh}`).catch(() => null),
+    ]).then(([inb, put, ord, pck, pak, dsp, dmg, cli, bil, ct]) => {
       if (!active) return;
       setCounts({
         inboundOpen: inb?.pagination?.totalItems ?? 0,
@@ -71,6 +93,7 @@ export function DashboardPage() {
         clientsTotal: cli?.pagination?.totalItems ?? 0,
         billingRunsTotal: bil?.pagination?.totalItems ?? 0,
       });
+      if (ct) setControlTower(ct);
     });
     return () => {
       active = false;
@@ -191,6 +214,76 @@ export function DashboardPage() {
             </div>
           </CardBody>
         </Card>
+
+        {controlTower ? (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+              gap: 'var(--space-3)',
+            }}
+          >
+            <Card>
+              <CardHeader
+                title="Approval Inbox"
+                description={`${controlTower.approvalInbox.totalPending} pending sign-off`}
+              />
+              <CardBody>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)', fontSize: 'var(--text-sm)' }}>
+                  <Link to="/inbound" style={{ color: 'inherit', textDecoration: 'none' }}>
+                    Receipt Discrepancies: <strong>{controlTower.approvalInbox.pendingDiscrepancies}</strong>
+                  </Link>
+                  <Link to="/inventory" style={{ color: 'inherit', textDecoration: 'none' }}>
+                    Stock Adjustments: <strong>{controlTower.approvalInbox.pendingAdjustments}</strong>
+                  </Link>
+                  <Link to="/inventory" style={{ color: 'inherit', textDecoration: 'none' }}>
+                    Cycle Count Approvals: <strong>{controlTower.approvalInbox.pendingCycleCounts}</strong>
+                  </Link>
+                  <Link to="/clients" style={{ color: 'inherit', textDecoration: 'none' }}>
+                    Client Contracts: <strong>{controlTower.approvalInbox.pendingContracts}</strong>
+                  </Link>
+                </div>
+              </CardBody>
+            </Card>
+
+            <Card>
+              <CardHeader
+                title="Exception Ageing"
+                description={`${controlTower.exceptionAgeing.totalOpen} open incidents`}
+              />
+              <CardBody>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)', fontSize: 'var(--text-sm)' }}>
+                  <Link to="/damage" style={{ color: 'inherit', textDecoration: 'none' }}>
+                    Under 4h: <strong>{controlTower.exceptionAgeing.under4h}</strong>
+                  </Link>
+                  <Link to="/damage" style={{ color: 'inherit', textDecoration: 'none' }}>
+                    4h – 24h: <strong>{controlTower.exceptionAgeing.hours4to24}</strong>
+                  </Link>
+                  <Link to="/damage" style={{ color: 'var(--color-danger)', textDecoration: 'none' }}>
+                    Over 24h (SLA Breach): <strong>{controlTower.exceptionAgeing.over24h}</strong>
+                  </Link>
+                </div>
+              </CardBody>
+            </Card>
+
+            <Card>
+              <CardHeader
+                title="Shift Handover"
+                description="Active floor readiness"
+              />
+              <CardBody>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)', fontSize: 'var(--text-sm)' }}>
+                  <Link to="/labour" style={{ color: 'inherit', textDecoration: 'none' }}>
+                    Active / Scheduled Shifts: <strong>{controlTower.shiftHandover.activeShifts}</strong>
+                  </Link>
+                  <Link to="/work" style={{ color: 'inherit', textDecoration: 'none' }}>
+                    Open Work Queue Items: <strong>{controlTower.shiftHandover.pendingWorkItems}</strong>
+                  </Link>
+                </div>
+              </CardBody>
+            </Card>
+          </div>
+        ) : null}
 
         {visibleGroups.map((group) => (
           <section key={group.id} aria-labelledby={`dash-group-${group.id}`}>

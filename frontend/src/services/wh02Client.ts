@@ -143,3 +143,31 @@ export async function listClientAuditLogs(
 ): Promise<{ items: AuditLog[]; pagination: PaginationMeta }> {
   return apiFetch(`/api/v1/clients/${clientId}/audit-logs`);
 }
+
+export async function getClientReadiness(
+  clientId: string,
+): Promise<import('@ops/contracts').ClientReadinessReport> {
+  return apiFetch(`/api/v1/clients/${clientId}/readiness`);
+}
+
+export async function deactivateClientAllocation(
+  clientId: string,
+  warehouseId: string,
+  reason: string,
+): Promise<ClientWarehouseAllocation> {
+  return apiFetch(`/api/v1/clients/${clientId}/allocations/${warehouseId}/deactivate`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export async function amendClientContract(
+  clientId: string,
+  contractId: string,
+  input: import('@ops/contracts').AmendContractInput,
+): Promise<ClientContract> {
+  return apiFetch(`/api/v1/clients/${clientId}/contracts/${contractId}/amend`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}

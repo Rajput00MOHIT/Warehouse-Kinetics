@@ -18,6 +18,7 @@ export const AuthUserSchema = z.object({
   warehouseIds: z.array(UuidSchema),
   clientIds: z.array(UuidSchema).optional(),
   mustChangePassword: z.boolean().optional(),
+  employeeId: z.string().nullable().optional(),
   department: z.string().nullable().optional(),
 });
 export type AuthUser = z.infer<typeof AuthUserSchema>;

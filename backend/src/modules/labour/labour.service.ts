@@ -23,6 +23,7 @@ import type { RequestPrincipal } from '../../middleware/auth.js';
 import { type DbPool } from '../../db/connection.js';
 import type { AuditActorContext } from '../wh01/wh01.service.js';
 import { LabourRepository } from './labour.repository.js';
+import { computeShiftWindowUtc } from './shift-time.utils.js';
 
 function assertWarehouseScope(principal: RequestPrincipal, warehouseId: string): void {
   if (principal.hasGlobalWarehouseAccess) return;
@@ -166,7 +167,14 @@ export class LabourService {
     assertWarehouseScope(principal, input.warehouseId);
 
     const id = randomUUID();
-    const schedule = await this.repo.createShiftSchedule(this.pool, id, input, actor.actorId);
+    const timezone = await this.repo.getWarehouseTimezone(this.pool, input.warehouseId);
+    const windowMeta = computeShiftWindowUtc(
+      input.scheduleDate,
+      input.startTime,
+      input.endTime,
+      timezone,
+    );
+    const schedule = await this.repo.createShiftSchedule(this.pool, id, input, actor.actorId, windowMeta);
 
     await this.pool.query(
       `INSERT INTO audit_logs (id, entity_type, entity_id, warehouse_id, action, actor_id, actor_role, request_id, new_value)

@@ -12,6 +12,7 @@ import {
   type ClientContact,
   type ClientContactRole,
   type ClientContract,
+  type ClientReadinessReport,
   type ClientWarehouseAllocation,
   type ContractStatus,
   type RateBillingUnit,
@@ -42,9 +43,13 @@ import {
   addClientContact,
   addContractRateRule,
   allocateClientWarehouse,
+  amendClientContract,
   approveClientContract,
+  changeClientStatus,
   createClientContract,
+  deactivateClientAllocation,
   getClient,
+  getClientReadiness,
   listClientAllocations,
   listClientAuditLogs,
   listClientContacts,
@@ -70,6 +75,7 @@ export function ClientDetailPage() {
   const canApprove = hasAnyRole(WH02_APPROVE_ROLES);
 
   const [client, setClient] = useState<Client | null>(null);
+  const [readiness, setReadiness] = useState<ClientReadinessReport | null>(null);
   const [contacts, setContacts] = useState<ClientContact[]>([]);
   const [allocations, setAllocations] = useState<ClientWarehouseAllocation[]>([]);
   const [contracts, setContracts] = useState<ClientContract[]>([]);
@@ -118,8 +124,9 @@ export function ClientDetailPage() {
     setLoading(true);
     setError(null);
     try {
-      const [c, ctRes, alRes, cntRes, auRes, whRes] = await Promise.all([
+      const [c, rd, ctRes, alRes, cntRes, auRes, whRes] = await Promise.all([
         getClient(clientId),
+        getClientReadiness(clientId),
         listClientContacts(clientId),
         listClientAllocations(clientId),
         listClientContracts(clientId),
@@ -127,6 +134,7 @@ export function ClientDetailPage() {
         listWarehouses({ page: 1, pageSize: 100 }),
       ]);
       setClient(c);
+      setReadiness(rd);
       setContacts(ctRes.items);
       setAllocations(alRes.items);
       setContracts(cntRes.items);
@@ -352,6 +360,31 @@ export function ClientDetailPage() {
                     onSelect: () => void handleContractAction(r, 'approve'),
                   },
                   {
+                    id: 'amend',
+                    label: 'Amend (New Version)',
+                    disabled: !canWrite || r.status !== 'active',
+                    onSelect: () => {
+                      void amendClientContract(clientId, r.id, {
+                        effectiveDate: new Date().toISOString().slice(0, 10),
+                        reason: 'Commercial amendment from UI',
+                      })
+                        .then((created) => {
+                          pushToast({
+                            title: `Draft ${created.contractNumber} (v${created.version}) created`,
+                            tone: 'success',
+                          });
+                          return loadAll();
+                        })
+                        .catch((err) =>
+                          pushToast({
+                            title: 'Amendment failed',
+                            description: err instanceof Error ? err.message : 'Unable to amend.',
+                            tone: 'danger',
+                          }),
+                        );
+                    },
+                  },
+                  {
                     id: 'terminate',
                     label: 'Terminate',
                     destructive: true,
@@ -416,6 +449,10 @@ export function ClientDetailPage() {
           { id: 'contracts', label: `Contracts & Rate Cards (${contracts.length})` },
           { id: 'allocations', label: `Warehouse Allocations (${allocations.length})` },
           { id: 'contacts', label: `Contacts (${contacts.length})` },
+          {
+            id: 'readiness',
+            label: `Onboarding Readiness (${readiness ? (readiness.canActivate ? 'Ready' : `${readiness.blockingCount} Blocker`) : '...'})`,
+          },
           { id: 'audit', label: `Audit Log (${auditLogs.length})` },
         ]}
       />
@@ -440,12 +477,94 @@ export function ClientDetailPage() {
               header: 'Status',
               render: (r) => <StatusBadge tone={r.isActive ? 'success' : 'neutral'}>{r.isActive ? 'Active' : 'Inactive'}</StatusBadge>,
             },
+            ...(canWrite
+              ? [
+                  {
+                    key: 'actions',
+                    header: '',
+                    render: (r: ClientWarehouseAllocation) =>
+                      r.isActive ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            void deactivateClientAllocation(clientId, r.warehouseId, 'Deactivated from client allocations tab')
+                              .then(() => {
+                                pushToast({ title: 'Allocation deactivated', tone: 'success' });
+                                return loadAll();
+                              })
+                              .catch((err) =>
+                                pushToast({
+                                  title: 'Cannot deactivate allocation',
+                                  description: err instanceof Error ? err.message : 'Error',
+                                  tone: 'danger',
+                                }),
+                              );
+                          }}
+                        >
+                          Deactivate
+                        </Button>
+                      ) : null,
+                  },
+                ]
+              : []),
           ]}
           rows={allocations}
           getRowKey={(r) => r.id}
           emptyTitle="No warehouse allocations"
           emptyDescription="Allocate this client to one or more warehouses before activating."
         />
+      ) : null}
+
+      {activeTab === 'readiness' && readiness ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)', marginTop: 'var(--space-4)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+            <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+              <StatusBadge tone={readiness.canActivate ? 'success' : 'danger'}>
+                {readiness.canActivate ? 'Ready for Go-Live' : `${readiness.blockingCount} Blocker(s)`}
+              </StatusBadge>
+              <StatusBadge tone="neutral">{`${readiness.warningCount} Warning(s)`}</StatusBadge>
+              <StatusBadge tone="neutral">{`${readiness.informationalCount} Info`}</StatusBadge>
+            </div>
+            {canWrite && client.status === 'onboarding' ? (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={!readiness.canActivate}
+                onClick={async () => {
+                  try {
+                    await changeClientStatus(clientId, {
+                      status: 'active',
+                      reason: 'Onboarding readiness verified — Go-Live approved',
+                    });
+                    pushToast({ title: 'Client activated for Go-Live', tone: 'success' });
+                    await loadAll();
+                  } catch (err) {
+                    pushToast({
+                      title: 'Activation failed',
+                      description: err instanceof Error ? err.message : 'Unable to activate client.',
+                      tone: 'danger',
+                    });
+                  }
+                }}
+              >
+                Approve Go-Live (Activate)
+              </Button>
+            ) : null}
+          </div>
+          <DataTable
+            columns={[
+              { key: 'severity', header: 'Severity', render: (r) => <StatusBadge tone={r.severity === 'blocking' ? 'danger' : r.severity === 'warning' ? 'warning' : 'neutral'}>{r.severity}</StatusBadge> },
+              { key: 'category', header: 'Stage', render: (r) => r.category },
+              { key: 'message', header: 'Finding', render: (r) => r.message },
+              { key: 'fix', header: 'Recommended Action', render: (r) => r.recommendedCorrection },
+            ]}
+            rows={readiness.issues}
+            getRowKey={(r) => r.code}
+            emptyTitle="100% Onboarding Readiness"
+            emptyDescription="All commercial, allocation, rate card, contact, and SKU prerequisites are met."
+          />
+        </div>
       ) : null}
 
       {activeTab === 'contacts' ? (

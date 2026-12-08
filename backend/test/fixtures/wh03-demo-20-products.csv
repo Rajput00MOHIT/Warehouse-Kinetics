@@ -1,0 +1,21 @@
+clientCode,skuCode,name,category,baseUom,status,weightKg,lengthCm,widthCm,heightCm,uomCode,uomMultiplier,barcodeValue,barcodeType,isPrimaryBarcode
+BOAT-IN,BOAT-AD141-BLK,boAt Airdopes 141 TWS Earbuds,Electronics,unit,active,0.12,10,8,4,unit,,8906000001011,EAN13,true
+BOAT-IN,BOAT-RKD255-BLU,boAt Rockerz 255 Pro+ Neckband,Electronics,unit,active,0.15,16,12,3,unit,,8906000001028,EAN13,true
+BOAT-IN,BOAT-STN350-RED,boAt Stone 350 Bluetooth Speaker,Electronics,unit,active,0.55,14,14,10,unit,,8906000001035,EAN13,true
+BOAT-IN,BOAT-WAV-CALL,boAt Wave Call Smartwatch,Electronics,unit,active,0.14,,,,unit,,WK-BOATIN-UNT-104,INTERNAL,true
+BOAT-IN,BOAT-CBL-USBC,boAt Rugged USB-C Cable 1.5m,Accessories,unit,active,0.06,12,6,2,unit,,,,
+BOAT-IN,BOAT-PWR-10K,boAt EnergyShroom 10000mAh Powerbank,Accessories,unit,active,0.28,15,8,3,unit,,8906000001066,EAN13,true
+BOAT-IN,BOAT-ADP-20W,boAt 20W PD Wall Charger,Accessories,unit,active,,,,,unit,,,,
+AMAZON-QA,AMZ-ECHO-DOT5,Amazon Echo Dot 5th Gen,Electronics,unit,active,0.42,12,12,11,unit,,8906000002018,EAN13,true
+AMAZON-QA,AMZ-FIRE-TV4K,Amazon Fire TV Stick 4K,Electronics,unit,active,0.18,14,9,3,unit,,8906000002025,EAN13,true
+AMAZON-QA,AMZ-KTL-15L,Amazon Basics Electric Kettle 1.5L,Home Appliances,unit,active,1.15,22,18,24,unit,,8906000002032,EAN13,true
+AMAZON-QA,AMZ-TOAST-2S,Amazon Basics 2-Slice Toaster,Home Appliances,unit,active,1.35,28,18,19,unit,,8906000002049,EAN13,true
+AMAZON-QA,AMZ-HDMI-2M,Amazon Basics Braided HDMI 2m,Accessories,unit,active,0.11,,,,unit,,AMZ-HDMI-2M-U,CODE128,true
+AMAZON-QA,AMZ-BOX-MED,Amazon Corrugated Mailer Box Medium,Packaging Materials,unit,active,0.25,30,25,15,unit,,WK-AMZQA-UNT-206,INTERNAL,true
+AMAZON-QA,AMZ-TAPE-48MM,Amazon Branded Packing Tape 48mm,Packaging Materials,unit,active,0.19,11,11,5,unit,,,,
+FLIPKART-DEMO,FK-SMART-BLB9W,Flipkart SmartBuy 9W Wi-Fi Bulb,Home Appliances,unit,active,0.09,7,7,12,unit,,8906000003015,EAN13,true
+FLIPKART-DEMO,FK-POLO-NVY-L,Flipkart Classic Cotton Polo Navy L,Clothing,unit,active,0.24,32,24,3,unit,,8906000003022,EAN13,true
+FLIPKART-DEMO,FK-HOODIE-GRY-M,Flipkart Fleece Hoodie Grey M,Clothing,unit,active,0.52,,,,unit,,WK-FKDEMO-UNT-303,INTERNAL,true
+FLIPKART-DEMO,FK-DENIM-32,Flipkart Slim Fit Denim Jeans 32,Clothing,unit,active,0.61,36,28,4,unit,,8906000003046,EAN13,true
+FLIPKART-DEMO,FK-AIRFRY-4L,Flipkart MarQ Digital Air Fryer 4L,Home Appliances,unit,active,3.8,34,34,38,unit,,8906000003053,EAN13,true
+FLIPKART-DEMO,FK-BUBBLE-ROLL,Flipkart Protective Bubble Wrap Roll,Packaging Materials,unit,active,1.4,,,,unit,,,,

@@ -15,6 +15,7 @@ import {
   type InboundReferenceType,
   type Location,
   type Product,
+  type ProductUom,
   type ProductUomCode,
   type Receipt,
 } from '@ops/contracts';
@@ -41,7 +42,7 @@ import { useAuth } from '../../app/AuthContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
 import { listLocations } from '../../services/wh01Client.js';
-import { listProducts } from '../../services/wh03Client.js';
+import { getProductDetail, listProducts } from '../../services/wh03Client.js';
 import {
   addInboundLine,
   cancelInbound,
@@ -89,6 +90,7 @@ export function InboundDetailPage() {
   // Add Line Drawer
   const [lineOpen, setLineOpen] = useState(false);
   const [lineProductId, setLineProductId] = useState('');
+  const [lineProductUoms, setLineProductUoms] = useState<ProductUom[]>([]);
   const [lineUom, setLineUom] = useState<ProductUomCode>('unit');
   const [lineQty, setLineQty] = useState('1');
   const [lineSubmitting, setLineSubmitting] = useState(false);
@@ -175,6 +177,30 @@ export function InboundDetailPage() {
   useEffect(() => {
     void loadOrder();
   }, [loadOrder]);
+
+  useEffect(() => {
+    if (!lineOpen || !lineProductId) {
+      setLineProductUoms([]);
+      return;
+    }
+    let cancelled = false;
+    void getProductDetail(lineProductId)
+      .then((detail) => {
+        if (cancelled) return;
+        setLineProductUoms(detail.uoms);
+        const preferred =
+          detail.uoms.find((u) => u.isBase)?.uomCode ??
+          detail.uoms[0]?.uomCode ??
+          detail.baseUom;
+        setLineUom(preferred);
+      })
+      .catch(() => {
+        if (!cancelled) setLineProductUoms([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [lineOpen, lineProductId]);
 
   if (loading) {
     return (
@@ -674,21 +700,43 @@ export function InboundDetailPage() {
               options={products.map((p) => ({ value: p.id, label: `${p.skuCode} — ${p.name}` }))}
             />
           </FormField>
-          <FormField id="wh04-f-6" label="Expected UOM" required>
-            <Select
-              value={lineUom}
-              onChange={(e) => setLineUom(e.target.value as ProductUomCode)}
-              options={[
-                { value: 'unit', label: 'unit' },
-                { value: 'carton', label: 'carton' },
-                { value: 'pallet', label: 'pallet' },
-                { value: 'kg', label: 'kg' },
-                { value: 'litre', label: 'litre' },
-              ]}
-            />
+          <FormField id="wh04-f-6" label="Expected UOM (from Product Master)" required>
+            {(() => {
+              const selectedProduct = products.find((p) => p.id === lineProductId);
+              const uomOptions =
+                lineProductUoms.length > 0
+                  ? lineProductUoms.map((u) => ({
+                      value: u.uomCode,
+                      label: `${u.uomCode} (${u.baseQuantityMultiplier}× ${selectedProduct?.baseUom ?? 'base'})`,
+                    }))
+                  : selectedProduct
+                    ? [{ value: selectedProduct.baseUom, label: `${selectedProduct.baseUom} (1× base)` }]
+                    : [{ value: lineUom, label: lineUom }];
+              return (
+                <Select
+                  value={lineUom}
+                  onChange={(e) => setLineUom(e.target.value as ProductUomCode)}
+                  options={uomOptions}
+                />
+              );
+            })()}
           </FormField>
           <FormField id="wh04-f-7" label="Expected Quantity" required>
             <Input type="number" step="0.0001" min="0.0001" value={lineQty} onChange={(e) => setLineQty(e.target.value)} />
+            {(() => {
+              const selectedProduct = products.find((p) => p.id === lineProductId);
+              const activeUom = lineProductUoms.find((u) => u.uomCode === lineUom);
+              const qtyNum = Number(lineQty);
+              if (activeUom && Number.isFinite(qtyNum) && qtyNum > 0) {
+                const baseTotal = Number((qtyNum * activeUom.baseQuantityMultiplier).toFixed(4));
+                return (
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', marginTop: '4px' }}>
+                    Equivalent base quantity: <strong>{baseTotal} {selectedProduct?.baseUom ?? 'base'}</strong>
+                  </div>
+                );
+              }
+              return null;
+            })()}
           </FormField>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)' }}>
             <Button variant="secondary" onClick={() => setLineOpen(false)}>Cancel</Button>

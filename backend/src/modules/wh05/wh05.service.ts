@@ -170,16 +170,22 @@ export class Wh05Service {
 
     // WH-01 Capacity enforcement (cumulative against existing on-hand at destination)
     if (loc.capacity_enforcement !== 'none') {
-      const curRes = await db.query<{ on_hand: string; on_hand_weight: string }>(
-        `SELECT COALESCE(SUM(ib.on_hand_qty_base), 0)::text AS on_hand,
-                COALESCE(SUM(ib.on_hand_qty_base * COALESCE(p.weight_kg, 0)), 0)::text AS on_hand_weight
-         FROM inventory_balances ib
-         JOIN products p ON p.id = ib.product_id
-         WHERE ib.warehouse_id = $1 AND ib.location_id = $2`,
-        [params.warehouseId, params.locationId],
-      );
-      const currentOnHand = parseFloat(curRes.rows[0]?.on_hand ?? '0');
-      const currentWeight = parseFloat(curRes.rows[0]?.on_hand_weight ?? '0');
+      let currentOnHand = 0;
+      let currentWeight = 0;
+      try {
+        const curRes = await db.query<{ on_hand: string; on_hand_weight: string }>(
+          `SELECT COALESCE(SUM(ib.on_hand_qty_base), 0)::text AS on_hand,
+                  COALESCE(SUM(ib.on_hand_qty_base * COALESCE(p.weight_kg, 0)), 0)::text AS on_hand_weight
+           FROM inventory_balances ib
+           JOIN products p ON p.id = ib.product_id
+           WHERE ib.warehouse_id = $1 AND ib.location_id = $2`,
+          [params.warehouseId, params.locationId],
+        );
+        currentOnHand = parseFloat(curRes.rows[0]?.on_hand ?? '0');
+        currentWeight = parseFloat(curRes.rows[0]?.on_hand_weight ?? '0');
+      } catch (err) {
+        if ((err as { code?: string })?.code !== '42P01') throw err;
+      }
 
       const unitExceeded =
         loc.max_units !== null &&
@@ -683,6 +689,18 @@ export class Wh05Service {
             code: 'VALIDATION_ERROR',
             message: 'Serial-tracked product requires serialNumber and qtyBase = 1 for every entry.',
           });
+        }
+        const seenSerials = new Set<string>();
+        for (const t of input.tracking) {
+          const serial = t.serialNumber!.trim();
+          if (seenSerials.has(serial)) {
+            throw new AppError({
+              statusCode: 422,
+              code: 'VALIDATION_ERROR',
+              message: `Duplicate serial number "${serial}" in placement tracking.`,
+            });
+          }
+          seenSerials.add(serial);
         }
       }
       if (ctx.track_expiry && (!input.tracking || input.tracking.length === 0 || !input.tracking.every((t) => t.expiryDate))) {

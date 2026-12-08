@@ -67,6 +67,8 @@ import {
   deleteProductBarcode,
   deleteProductMedia,
   deleteProductUom,
+  generateInternalBarcode,
+  getBarcodeLabel,
   getProductDetail,
   listProductAuditLogs,
   reorderProductMedia,
@@ -130,6 +132,10 @@ export function ProductDetailPage() {
 
   // Add Barcode Drawer
   const [bcOpen, setBcOpen] = useState(false);
+  const [imgLoadError, setImgLoadError] = useState(false);
+  const [generatedSvg, setGeneratedSvg] = useState<{ value: string; svg: string; type?: string; uom?: string } | null>(null);
+  const [internalLabelUom, setInternalLabelUom] = useState<string>('');
+  const [generatingBc, setGeneratingBc] = useState(false);
   const [bcUom, setBcUom] = useState<ProductUomCode>('unit');
   const [bcValue, setBcValue] = useState('');
   const [bcType, setBcType] = useState<BarcodeType>('EAN13');
@@ -654,13 +660,53 @@ export function ProductDetailPage() {
       : []),
   ];
 
+  const handlePrintBarcodeLabel = async (barcode: ProductBarcode) => {
+    try {
+      const res = await getBarcodeLabel(product.id, barcode.id);
+      setGeneratedSvg({
+        value: barcode.barcodeValue,
+        svg: res.svgMarkup,
+        type: barcode.barcodeType,
+        uom: barcode.uomCode,
+      });
+    } catch (e) {
+      pushToast({
+        tone: 'danger',
+        title: 'Label render failed',
+        description: e instanceof Error ? e.message : 'Unable to render barcode label.',
+      });
+    }
+  };
+
   const barcodeColumns: ColumnDef<ProductBarcode>[] = [
     {
       key: 'value',
       header: 'Barcode Value',
-      render: (r) => <code>{r.barcodeValue}</code>,
+      render: (r) => (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+          <code>{r.barcodeValue}</code>
+          {r.validationStatus === 'needs_review' ? (
+            <StatusBadge tone="warning" withDot={false}>
+              Needs Review
+            </StatusBadge>
+          ) : null}
+        </div>
+      ),
     },
-    { key: 'type', header: 'Type', render: (r) => r.barcodeType },
+    {
+      key: 'type',
+      header: 'Type',
+      render: (r) => (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <span>{r.barcodeType}</span>
+          {r.dataSource ? (
+            <StatusBadge tone="neutral" withDot={false}>
+              {r.dataSource === 'internal_generated' ? 'Warehouse Label' : r.dataSource}
+            </StatusBadge>
+          ) : null}
+        </div>
+      ),
+    },
     { key: 'uom', header: 'UOM Level', render: (r) => r.uomCode },
     {
       key: 'primary',
@@ -674,19 +720,24 @@ export function ProductDetailPage() {
           'Alternate'
         ),
     },
-    ...(canWrite
-      ? [
-          {
-            key: 'actions',
-            header: '',
-            render: (r: ProductBarcode) => (
-              <DropdownMenu
-                trigger={
-                  <IconButton label={`Actions for ${r.barcodeValue}`} size="sm">
-                    <MoreHorizontal size={16} />
-                  </IconButton>
-                }
-                items={[
+    {
+      key: 'actions',
+      header: '',
+      render: (r: ProductBarcode) => (
+        <DropdownMenu
+          trigger={
+            <IconButton label={`Actions for ${r.barcodeValue}`} size="sm">
+              <MoreHorizontal size={16} />
+            </IconButton>
+          }
+          items={[
+            {
+              id: 'print-label',
+              label: 'Print Label',
+              onSelect: () => void handlePrintBarcodeLabel(r),
+            },
+            ...(canWrite
+              ? [
                   {
                     id: 'set-primary',
                     label: 'Set as Primary',
@@ -699,12 +750,12 @@ export function ProductDetailPage() {
                     destructive: true,
                     onSelect: () => setDeleteBcTarget(r),
                   },
-                ]}
-              />
-            ),
-          },
-        ]
-      : []),
+                ]
+              : []),
+          ]}
+        />
+      ),
+    },
   ];
 
   const auditColumns: ColumnDef<AuditLog>[] = [
@@ -925,10 +976,11 @@ export function ProductDetailPage() {
                     flexShrink: 0,
                   }}
                 >
-                  {product.primaryImageUrl ? (
+                  {product.primaryImageUrl && !imgLoadError ? (
                     <img
                       src={product.primaryImageUrl}
                       alt={product.name}
+                      onError={() => setImgLoadError(true)}
                       style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
                     />
                   ) : (
@@ -1250,11 +1302,94 @@ export function ProductDetailPage() {
       {activeTab === 'barcodes' ? (
         <div style={{ marginTop: 'var(--space-4)', display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
           {canWrite ? (
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <Button variant="primary" size="sm" leftIcon={<Plus size={14} />} onClick={() => setBcOpen(true)}>
-                Add Barcode
-              </Button>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>
+                Internal warehouse labels are warehouse-owned identifiers (Code 128), not manufacturer GTINs.
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                <Select
+                  aria-label="Internal Label UOM"
+                  value={internalLabelUom || product.baseUom}
+                  onChange={(e) => setInternalLabelUom(e.target.value)}
+                  options={product.uoms.map((u) => ({
+                    value: u.uomCode,
+                    label: `${u.uomCode} (${u.baseQuantityMultiplier}×)`,
+                  }))}
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={generatingBc}
+                  onClick={async () => {
+                    const targetUom = (internalLabelUom || product.baseUom) as ProductUom['uomCode'];
+                    setGeneratingBc(true);
+                    try {
+                      const res = await generateInternalBarcode(product.id, {
+                        uomCode: targetUom,
+                        isPrimary: product.barcodes.filter((b) => b.uomCode === targetUom).length === 0,
+                        forceRegenerate: false,
+                        labelFormat: 'svg',
+                      });
+                      setGeneratedSvg({
+                        value: res.barcode.barcodeValue,
+                        svg: res.svgMarkup,
+                        type: res.barcode.barcodeType,
+                        uom: res.barcode.uomCode,
+                      });
+                      pushToast({
+                        tone: 'success',
+                        title: res.reusedExisting
+                          ? 'Existing internal warehouse label loaded'
+                          : 'Internal warehouse label generated',
+                        description: res.barcode.barcodeValue,
+                      });
+                      await loadAll();
+                    } catch (e) {
+                      pushToast({
+                        tone: 'danger',
+                        title: 'Generation failed',
+                        description: e instanceof Error ? e.message : 'Unable to generate internal warehouse label.',
+                      });
+                    } finally {
+                      setGeneratingBc(false);
+                    }
+                  }}
+                >
+                  Generate Internal Warehouse Label
+                </Button>
+                <Button variant="primary" size="sm" leftIcon={<Plus size={14} />} onClick={() => setBcOpen(true)}>
+                  Add Barcode
+                </Button>
+              </div>
             </div>
+          ) : null}
+          {generatedSvg ? (
+            <Alert
+              tone="info"
+              title={`Printable Label: ${generatedSvg.value}${generatedSvg.type ? ` (${generatedSvg.type} · ${generatedSvg.uom ?? product.baseUom})` : ''}`}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap', marginTop: '6px' }}>
+                <div
+                  style={{ background: '#fff', padding: '8px', border: '1px solid var(--color-border)', borderRadius: '4px' }}
+                  dangerouslySetInnerHTML={{ __html: generatedSvg.svg }}
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    const blob = new Blob([generatedSvg.svg], { type: 'image/svg+xml' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `${generatedSvg.value}.svg`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                >
+                  Download SVG Label
+                </Button>
+              </div>
+            </Alert>
           ) : null}
           <DataTable
             columns={barcodeColumns}

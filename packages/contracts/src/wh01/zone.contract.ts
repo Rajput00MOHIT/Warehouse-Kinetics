@@ -39,6 +39,9 @@ export const ZoneSchema = z.object({
   defaultClientCode: z.string().nullable().optional(),
   status: ZoneStatusSchema,
   blockReason: z.string().nullable(),
+  zoneGroup: z.string().nullable().optional(),
+  operationalPurpose: z.string().nullable().optional(),
+  description: z.string().nullable().optional(),
   createdAt: IsoTimestampSchema,
   updatedAt: IsoTimestampSchema,
 });
@@ -52,6 +55,9 @@ export const CreateZoneSchema = z
     hazardClass: HazardClassSchema.default('non_hazardous'),
     clientAllocationMode: ClientAllocationModeSchema.default('shared'),
     defaultClientId: UuidSchema.nullable().optional(),
+    zoneGroup: z.string().trim().max(48).nullable().optional(),
+    operationalPurpose: z.string().trim().max(48).nullable().optional(),
+    description: z.string().trim().max(500).nullable().optional(),
   })
   .superRefine((val, ctx) => {
     if (val.clientAllocationMode === 'dedicated' && !val.defaultClientId) {
@@ -78,6 +84,9 @@ export const UpdateZoneSchema = z
     hazardClass: HazardClassSchema.optional(),
     clientAllocationMode: ClientAllocationModeSchema.optional(),
     defaultClientId: UuidSchema.nullable().optional(),
+    zoneGroup: z.string().trim().max(48).nullable().optional(),
+    operationalPurpose: z.string().trim().max(48).nullable().optional(),
+    description: z.string().trim().max(500).nullable().optional(),
   })
   .superRefine((val, ctx) => {
     if (val.clientAllocationMode === 'dedicated' && !val.defaultClientId) {

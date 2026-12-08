@@ -107,6 +107,26 @@ export const ContractReasonSchema = z.object({
 });
 export type ContractReasonInput = z.infer<typeof ContractReasonSchema>;
 
+export const AmendContractSchema = z
+  .object({
+    effectiveDate: IsoDateSchema,
+    expiryDate: IsoDateSchema.nullable().optional(),
+    billingFrequency: BillingFrequencySchema.optional(),
+    freeStorageDays: z.coerce.number().int().min(0).optional(),
+    minimumBillingAmount: z.coerce.number().nonnegative().optional(),
+    reason: z.string().trim().min(5).max(300),
+  })
+  .superRefine((val, ctx) => {
+    if (val.expiryDate && val.expiryDate < val.effectiveDate) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['expiryDate'],
+        message: 'expiryDate must be greater than or equal to effectiveDate.',
+      });
+    }
+  });
+export type AmendContractInput = z.infer<typeof AmendContractSchema>;
+
 export const ContractResponseSchema = createApiSuccessSchema(ClientContractSchema);
 export const ContractListResponseSchema = createApiSuccessSchema(
   createPaginatedResponseSchema(ClientContractSchema),

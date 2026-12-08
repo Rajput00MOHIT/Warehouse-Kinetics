@@ -3,6 +3,11 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Card, CardBody, CardHeader, FormField, Input } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
 import {
+  disableMfa,
+  enrollMfa,
+  verifyMfaEnrollment,
+} from '../../services/authClient.js';
+import {
   acceptInvite,
   changePassword,
   forgotPassword,
@@ -206,6 +211,54 @@ export function ChangePasswordPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [mfaSetup, setMfaSetup] = useState<{ secret: string; otpauthUri: string } | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaMessage, setMfaMessage] = useState<string | null>(null);
+  const [mfaBusy, setMfaBusy] = useState(false);
+
+  async function handleStartMfaEnroll() {
+    try {
+      setMfaBusy(true);
+      setError(null);
+      setMfaMessage(null);
+      const data = await enrollMfa();
+      setMfaSetup(data);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to start MFA enrollment.');
+    } finally {
+      setMfaBusy(false);
+    }
+  }
+
+  async function handleVerifyMfa() {
+    try {
+      setMfaBusy(true);
+      setError(null);
+      await verifyMfaEnrollment(mfaCode.trim());
+      setMfaSetup(null);
+      setMfaCode('');
+      setMfaMessage('Two-factor authentication (TOTP) is now enabled on your account.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Invalid TOTP verification code.');
+    } finally {
+      setMfaBusy(false);
+    }
+  }
+
+  async function handleDisableMfa() {
+    try {
+      setMfaBusy(true);
+      setError(null);
+      await disableMfa(mfaCode.trim());
+      setMfaCode('');
+      setMfaMessage('Two-factor authentication has been disabled.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to disable MFA.');
+    } finally {
+      setMfaBusy(false);
+    }
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     try {
@@ -236,6 +289,70 @@ export function ChangePasswordPage() {
         </FormField>
         <Button type="submit" variant="primary" loading={submitting}>Update Password</Button>
       </form>
+
+      <div
+        style={{
+          marginTop: 'var(--space-5)',
+          paddingTop: 'var(--space-4)',
+          borderTop: '1px solid var(--color-border)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 'var(--space-3)',
+        }}
+      >
+        <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
+          Two-Factor Authentication (TOTP MFA)
+        </div>
+        {mfaMessage ? <Alert tone="success">{mfaMessage}</Alert> : null}
+        {!mfaSetup ? (
+          <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+            <Button type="button" variant="secondary" loading={mfaBusy} onClick={() => void handleStartMfaEnroll()}>
+              Setup / Rotate TOTP MFA
+            </Button>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
+              Add this secret to your authenticator app: <code>{mfaSetup.secret}</code>
+            </div>
+            <FormField id="mfa-verify-code" label="6-digit Authenticator Code">
+              <Input
+                id="mfa-verify-code"
+                inputMode="numeric"
+                maxLength={8}
+                placeholder="123456"
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+              />
+            </FormField>
+            <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+              <Button type="button" variant="primary" loading={mfaBusy} onClick={() => void handleVerifyMfa()}>
+                Verify & Enable MFA
+              </Button>
+              <Button type="button" variant="ghost" disabled={mfaBusy} onClick={() => setMfaSetup(null)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        )}
+        {!mfaSetup ? (
+          <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'flex-end' }}>
+            <FormField id="mfa-disable-code" label="Disable MFA (enter current TOTP code)">
+              <Input
+                id="mfa-disable-code"
+                inputMode="numeric"
+                maxLength={8}
+                placeholder="123456"
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+              />
+            </FormField>
+            <Button type="button" variant="danger" loading={mfaBusy} onClick={() => void handleDisableMfa()}>
+              Disable
+            </Button>
+          </div>
+        ) : null}
+      </div>
     </AuthCardShell>
   );
 }

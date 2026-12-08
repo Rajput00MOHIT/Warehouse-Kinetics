@@ -6,6 +6,7 @@ interface EmployeeDbRow {
   id: string;
   email: string;
   full_name: string;
+  employee_id: string | null;
   department: string | null;
   is_active: boolean;
   has_global_warehouse_access: boolean;
@@ -36,7 +37,7 @@ export class UsersRepository {
 
     if (query.search) {
       params.push(`%${query.search}%`);
-      conditions.push(`(LOWER(u.email) LIKE LOWER($${params.length}) OR LOWER(u.full_name) LIKE LOWER($${params.length}) OR LOWER(COALESCE(u.department, '')) LIKE LOWER($${params.length}))`);
+      conditions.push(`(LOWER(u.email) LIKE LOWER($${params.length}) OR LOWER(u.full_name) LIKE LOWER($${params.length}) OR LOWER(COALESCE(u.employee_id, '')) LIKE LOWER($${params.length}) OR LOWER(COALESCE(u.department, '')) LIKE LOWER($${params.length}))`);
     }
 
     if (query.role) {
@@ -72,7 +73,7 @@ export class UsersRepository {
     const offset = (query.page - 1) * query.pageSize;
     const listParams = [...params, query.pageSize, offset];
     const rowsRes = await db.query<EmployeeDbRow>(
-      `SELECT u.id, u.email, u.full_name, u.department, u.is_active,
+      `SELECT u.id, u.email, u.full_name, u.employee_id, u.department, u.is_active,
               u.has_global_warehouse_access, u.must_change_password,
               u.temp_password_expires_at, u.password_changed_at,
               u.last_login_at, u.invited_at, u.created_at, u.updated_at
@@ -89,7 +90,7 @@ export class UsersRepository {
 
   public async findEmployeeById(db: SqlQueryable, userId: string): Promise<EmployeeRecord | null> {
     const res = await db.query<EmployeeDbRow>(
-      `SELECT u.id, u.email, u.full_name, u.department, u.is_active,
+      `SELECT u.id, u.email, u.full_name, u.employee_id, u.department, u.is_active,
               u.has_global_warehouse_access, u.must_change_password,
               u.temp_password_expires_at, u.password_changed_at,
               u.last_login_at, u.invited_at, u.created_at, u.updated_at
@@ -112,6 +113,7 @@ export class UsersRepository {
       id: row.id,
       email: row.email,
       fullName: row.full_name,
+      employeeId: row.employee_id,
       department: row.department,
       isActive: row.is_active,
       hasGlobalWarehouseAccess: row.has_global_warehouse_access,
@@ -141,7 +143,7 @@ export class UsersRepository {
     }>(
       `SELECT id, action, entity_type, entity_id, created_at
        FROM audit_logs
-       WHERE actor_id = $1 OR entity_id = $1
+       WHERE actor_id = $1::text OR entity_id = $1::uuid
        ORDER BY created_at DESC
        LIMIT $2`,
       [userId, limit],

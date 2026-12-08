@@ -191,6 +191,41 @@ export class PrinterService {
     return this.executePrintJob(jobId, printer, payload);
   }
 
+  public async testPrint(
+    principal: RequestPrincipal,
+    printerId: string,
+  ): Promise<LabelPrintJobRecord> {
+    const printerRes = await this.pool.query(`SELECT * FROM label_printers WHERE id = $1`, [printerId]);
+    if (printerRes.rows.length === 0) {
+      throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Configured printer not found.' });
+    }
+    const printer = mapPrinter(printerRes.rows[0]!);
+    assertWarehouseScope(principal, printer.warehouseId);
+    if (printer.status !== 'active') {
+      throw new AppError({
+        statusCode: 400,
+        code: 'VALIDATION_ERROR',
+        message: `Printer '${printer.printerName}' is ${printer.status}.`,
+      });
+    }
+
+    const timestamp = new Date().toISOString();
+    const payload =
+      printer.printLanguage === 'zpl'
+        ? `^XA^FO40,40^A0N,36,36^FDWAREHOUSE KINETICS TEST PRINT^FS^FO40,90^A0N,26,26^FDPrinter: ${printer.printerName} (${printer.labelSize})^FS^FO40,130^A0N,22,22^FDTime: ${timestamp}^FS^XZ`
+        : `<div class="label-test"><strong>WAREHOUSE KINETICS TEST PRINT</strong><div>Printer: ${printer.printerName} (${printer.labelSize})</div><div>${timestamp}</div></div>`;
+
+    const jobId = randomUUID();
+    await this.pool.query(
+      `INSERT INTO label_print_jobs (
+         id, printer_id, warehouse_id, entity_type, entity_id, copies, payload, status, attempts, submitted_by
+       ) VALUES ($1, $2, $3, 'printer_test', $4, 1, $5, 'queued', 0, $6)`,
+      [jobId, printer.id, printer.warehouseId, printer.id, payload, principal.userId],
+    );
+
+    return this.executePrintJob(jobId, printer, payload);
+  }
+
   private async executePrintJob(
     jobId: string,
     printer: LabelPrinterRecord,

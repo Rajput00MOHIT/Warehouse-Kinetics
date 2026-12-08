@@ -8,8 +8,10 @@ import type {
   ProductQualityIssue,
   ProductQualityReport,
   ProductQualitySummary,
+  ProductUom,
   UpdatePackagingLevelInput,
   UpdateProductIntelligenceInput,
+  WorkflowReadiness,
 } from '@ops/contracts';
 import { withTransaction, type DbPool } from '../../db/connection.js';
 import type { RequestPrincipal } from '../../middleware/auth.js';
@@ -84,11 +86,21 @@ interface PackagingRow {
   barcode_value: string | null;
   is_stackable: boolean;
   keep_upright: boolean;
+  linked_uom_code: string | null;
+  uom_source: 'uom_derived' | 'manual';
   status: 'active' | 'inactive';
   version: number;
   created_at: Date | string;
   updated_at: Date | string;
 }
+
+const DEFAULT_PACKAGING_TO_UOM: Record<string, string | null> = {
+  inner_pack: 'inner_pack',
+  case: 'carton',
+  master_carton: 'carton',
+  pallet: 'pallet',
+  bundle: null,
+};
 
 function toNum(v: string | number | null | undefined): number | null {
   if (v === null || v === undefined) return null;
@@ -119,6 +131,8 @@ function mapPackagingRow(r: PackagingRow): ProductPackagingLevel {
     barcodeValue: r.barcode_value,
     isStackable: r.is_stackable,
     keepUpright: r.keep_upright,
+    linkedUomCode: (r.linked_uom_code ?? null) as ProductPackagingLevel['linkedUomCode'],
+    uomSource: r.uom_source ?? 'manual',
     status: r.status,
     version: r.version,
     createdAt: toIso(r.created_at),
@@ -202,11 +216,17 @@ export class Wh03IntelligenceService {
     row: ProductRow,
     packagingLevels: ProductPackagingLevel[],
   ): Promise<ProductQualityReport> {
-    const barcodeRes = await pool.query<{ cnt: string }>(
-      `SELECT COUNT(*)::text AS cnt FROM product_barcodes WHERE product_id = $1`,
+    const barcodeRes = await pool.query<{ cnt: string; needs_review_cnt: string; valid_cnt: string }>(
+      `SELECT COUNT(*)::text AS cnt,
+              COUNT(*) FILTER (WHERE validation_status = 'needs_review')::text AS needs_review_cnt,
+              COUNT(*) FILTER (WHERE validation_status = 'valid')::text AS valid_cnt
+       FROM product_barcodes
+       WHERE product_id = $1`,
       [row.id],
     );
     const barcodeCount = Number(barcodeRes.rows[0]?.cnt ?? 0);
+    const needsReviewCount = Number(barcodeRes.rows[0]?.needs_review_cnt ?? 0);
+    const validBarcodeCount = Number(barcodeRes.rows[0]?.valid_cnt ?? 0);
 
     const issues: ProductQualityIssue[] = [];
 
@@ -242,7 +262,16 @@ export class Wh03IntelligenceService {
         field: 'barcodes',
         message: 'No barcode is registered for this SKU.',
         expectedCorrection: 'Register at least one primary EAN13, UPC, GTIN14, CODE128, or INTERNAL barcode.',
-        blocksWorkflows: [],
+        blocksWorkflows: ['scanning', 'dispatch'],
+      });
+    } else if (needsReviewCount > 0) {
+      issues.push({
+        code: 'BARCODE_NEEDS_REVIEW',
+        severity: 'warning',
+        field: 'barcodes',
+        message: `${needsReviewCount} barcode(s) failed format or GS1 check-digit validation and require review.`,
+        expectedCorrection: 'Replace invalid barcodes with valid GS1/Code128 values or generate an internal warehouse label.',
+        blocksWorkflows: ['scanning'],
       });
     }
 
@@ -312,6 +341,18 @@ export class Wh03IntelligenceService {
       100 - blockingCount * 30 - warningCount * 15 - informationalCount * 5,
     );
 
+    const canCartonize3D = l !== null && w !== null && h !== null && wt !== null;
+    const workflowReadiness: WorkflowReadiness = {
+      master: Boolean(row.sku_code && row.name && row.base_uom && blockingCount === 0),
+      receiving: blockingCount === 0 && Boolean(row.base_uom),
+      scanning: validBarcodeCount > 0,
+      putaway: blockingCount === 0 && !issues.some((i) => i.blocksWorkflows.includes('putaway')),
+      tracking: blockingCount === 0,
+      picking: blockingCount === 0 && Boolean(row.picking_rule),
+      cartonization3D: canCartonize3D,
+      dispatch: blockingCount === 0 && validBarcodeCount > 0,
+    };
+
     return {
       productId: row.id,
       skuCode: row.sku_code,
@@ -320,7 +361,8 @@ export class Wh03IntelligenceService {
       warningCount,
       informationalCount,
       canActivate: blockingCount === 0,
-      canCartonize3D: l !== null && w !== null && h !== null && wt !== null,
+      canCartonize3D,
+      workflowReadiness,
       issues,
     };
   }
@@ -337,6 +379,38 @@ export class Wh03IntelligenceService {
       [productId],
     );
     const packagingLevels = pkgRes.rows.map(mapPackagingRow);
+    const uomRes = await pool.query<{
+      id: string;
+      product_id: string;
+      uom_code: string;
+      base_quantity_multiplier: string | number;
+      is_base: boolean;
+      weight_kg: string | number | null;
+      length_cm: string | number | null;
+      width_cm: string | number | null;
+      height_cm: string | number | null;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }>(
+      `SELECT id, product_id, uom_code, base_quantity_multiplier, is_base, weight_kg, length_cm, width_cm, height_cm, created_at, updated_at
+       FROM product_uoms
+       WHERE product_id = $1
+       ORDER BY is_base DESC, base_quantity_multiplier ASC, uom_code ASC`,
+      [productId],
+    );
+    const uoms: ProductUom[] = uomRes.rows.map((u) => ({
+      id: u.id,
+      productId: u.product_id,
+      uomCode: u.uom_code as ProductUom['uomCode'],
+      baseQuantityMultiplier: Number(u.base_quantity_multiplier),
+      isBase: u.is_base,
+      weightKg: toNum(u.weight_kg),
+      lengthCm: toNum(u.length_cm),
+      widthCm: toNum(u.width_cm),
+      heightCm: toNum(u.height_cm),
+      createdAt: toIso(u.created_at),
+      updatedAt: toIso(u.updated_at),
+    }));
     const qualityReport = await this.computeQualityReport(pool, row, packagingLevels);
 
     return {
@@ -346,6 +420,7 @@ export class Wh03IntelligenceService {
       status: row.status,
       attributes: mapAttributes(row),
       packagingLevels,
+      uoms,
       qualityReport,
     };
   }
@@ -501,7 +576,67 @@ export class Wh03IntelligenceService {
         parentTotalBaseQty = Number(parent.total_base_qty);
       }
 
-      const totalBaseQty = Number((input.childQty * parentTotalBaseQty).toFixed(4));
+      const dupRes = await tx.query<{ id: string }>(
+        `SELECT id FROM product_packaging_levels
+         WHERE product_id = $1 AND packaging_level = $2 AND status = 'active'
+         LIMIT 1`,
+        [productId, input.packagingLevel],
+      );
+      if (dupRes.rows[0]) {
+        throw new AppError({
+          statusCode: 409,
+          code: 'CONFLICT',
+          message: `An active "${input.packagingLevel}" packaging level already exists for this product. Update the existing level instead.`,
+        });
+      }
+
+      let linkedUomCode =
+        input.linkedUomCode !== undefined
+          ? input.linkedUomCode
+          : (DEFAULT_PACKAGING_TO_UOM[input.packagingLevel] ?? null);
+      let uomSource: 'uom_derived' | 'manual' = 'manual';
+      let resolvedChildQty = input.childQty;
+
+      if (linkedUomCode) {
+        const uomRes = await tx.query<{ base_quantity_multiplier: string | number }>(
+          `SELECT base_quantity_multiplier FROM product_uoms WHERE product_id = $1 AND uom_code = $2`,
+          [productId, linkedUomCode],
+        );
+        if (uomRes.rows[0]) {
+          const multiplier = Number(uomRes.rows[0].base_quantity_multiplier);
+          const derivedChildQty = Number((multiplier / parentTotalBaseQty).toFixed(4));
+          if (
+            input.childQty !== undefined &&
+            Math.abs(input.childQty - derivedChildQty) > 0.0001
+          ) {
+            throw new AppError({
+              statusCode: 400,
+              code: 'VALIDATION_ERROR',
+              message: `childQty (${input.childQty}) conflicts with linked UOM "${linkedUomCode}" multiplier (${multiplier}). Leave childQty blank to derive from UOM or update the UOM conversion.`,
+            });
+          }
+          resolvedChildQty = derivedChildQty;
+          uomSource = 'uom_derived';
+        } else if (input.linkedUomCode !== undefined) {
+          throw new AppError({
+            statusCode: 400,
+            code: 'VALIDATION_ERROR',
+            message: `Linked UOM "${linkedUomCode}" is not configured for this product.`,
+          });
+        } else {
+          linkedUomCode = null;
+        }
+      }
+
+      if (resolvedChildQty === undefined || resolvedChildQty <= 0) {
+        throw new AppError({
+          statusCode: 400,
+          code: 'VALIDATION_ERROR',
+          message: 'childQty must be positive when no linked UOM conversion is configured.',
+        });
+      }
+
+      const totalBaseQty = Number((resolvedChildQty * parentTotalBaseQty).toFixed(4));
       const id = randomUUID();
 
       try {
@@ -510,8 +645,9 @@ export class Wh03IntelligenceService {
              id, product_id, client_id, packaging_level, parent_packaging_id,
              child_qty, total_base_qty, ti_per_layer, hi_layers,
              length_cm, width_cm, height_cm, weight_kg,
-             packaging_material, barcode_value, is_stackable, keep_upright
-           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+             packaging_material, barcode_value, is_stackable, keep_upright,
+             linked_uom_code, uom_source
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
            RETURNING *`,
           [
             id,
@@ -519,7 +655,7 @@ export class Wh03IntelligenceService {
             product.client_id,
             input.packagingLevel,
             input.parentPackagingId ?? null,
-            input.childQty,
+            resolvedChildQty,
             totalBaseQty,
             input.tiPerLayer ?? null,
             input.hiLayers ?? null,
@@ -531,6 +667,8 @@ export class Wh03IntelligenceService {
             input.barcodeValue ?? null,
             input.isStackable,
             input.keepUpright,
+            linkedUomCode,
+            uomSource,
           ],
         );
 

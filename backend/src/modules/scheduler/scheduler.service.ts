@@ -131,6 +131,7 @@ export class SchedulerService {
                 last_status, last_error, last_duration_ms, last_result, run_count
          FROM scheduled_jobs
          WHERE job_key = $1
+           AND (locked_until IS NULL OR locked_until < NOW())
          FOR UPDATE SKIP LOCKED`,
         [jobKey],
       );
@@ -203,12 +204,20 @@ export class SchedulerService {
     let errorMessage: string | null = null;
     let resultPayload: Record<string, unknown> = {};
 
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     try {
-      resultPayload = await this.dispatchHandler(job.job_key);
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutHandle = setTimeout(() => {
+          reject(new Error(`Scheduled job '${job.job_key}' timed out after 240000ms.`));
+        }, 240_000);
+      });
+      resultPayload = await Promise.race([this.dispatchHandler(job.job_key), timeoutPromise]);
     } catch (err: unknown) {
       status = 'failed';
       errorMessage = err instanceof Error ? err.message : String(err);
       this.logger?.error({ err, jobKey: job.job_key }, 'Scheduled job execution failed');
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
     }
 
     const durationMs = Date.now() - startedAt;
@@ -288,12 +297,25 @@ export class SchedulerService {
       }
 
       case 'wh06.count_policy_check': {
-        const res = await this.pool.query<{ cnt: string }>(
-          `SELECT COUNT(*)::text AS cnt
-           FROM count_policies
-           WHERE is_active = true`,
-        );
-        return { activePolicies: Number(res.rows[0]?.cnt ?? 0) };
+        const [activeRes, dueRes] = await Promise.all([
+          this.pool.query<{ cnt: string }>(
+            `SELECT COUNT(*)::text AS cnt
+             FROM count_policies
+             WHERE is_active = true`,
+          ),
+          this.pool.query<{ id: string }>(
+            `SELECT id
+             FROM count_policies
+             WHERE is_active = true
+               AND frequency_days IS NOT NULL
+               AND (last_run_at IS NULL OR last_run_at <= NOW() - (frequency_days * INTERVAL '1 day'))`,
+          ),
+        ]);
+        return {
+          activePolicies: Number(activeRes.rows[0]?.cnt ?? 0),
+          duePolicies: dueRes.rows.length,
+          duePolicyIds: dueRes.rows.map((r) => r.id),
+        };
       }
 
       case 'gate.dwell_alerts': {

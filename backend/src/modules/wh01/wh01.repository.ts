@@ -28,6 +28,13 @@ interface WarehouseRow {
   postal_code: string;
   country: string;
   dock_count: number;
+  description?: string | null;
+  gln?: string | null;
+  contact_name?: string | null;
+  contact_email?: string | null;
+  contact_phone?: string | null;
+  maintenance_until?: Date | string | null;
+  maintenance_reason?: string | null;
   zone_count?: string | number;
   location_count?: string | number;
   created_at: Date | string;
@@ -46,6 +53,9 @@ interface ZoneRow {
   default_client_code?: string | null;
   status: Zone['status'];
   block_reason: string | null;
+  zone_group?: string | null;
+  operational_purpose?: string | null;
+  description?: string | null;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -85,6 +95,9 @@ interface LocationRow {
   zone_default_client_code?: string | null;
   status: Location['status'];
   block_reason: string | null;
+  building_code?: string | null;
+  floor_code?: string | null;
+  gln?: string | null;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -130,6 +143,13 @@ function mapWarehouse(row: WarehouseRow): Warehouse {
     postalCode: row.postal_code,
     country: row.country,
     dockCount: Number(row.dock_count),
+    description: row.description ?? null,
+    gln: row.gln ?? null,
+    contactName: row.contact_name ?? null,
+    contactEmail: row.contact_email ?? null,
+    contactPhone: row.contact_phone ?? null,
+    maintenanceUntil: row.maintenance_until ? toIso(row.maintenance_until) : null,
+    maintenanceReason: row.maintenance_reason ?? null,
     ...(row.zone_count !== undefined ? { zoneCount: Number(row.zone_count) } : {}),
     ...(row.location_count !== undefined ? { locationCount: Number(row.location_count) } : {}),
     createdAt: toIso(row.created_at),
@@ -150,6 +170,9 @@ function mapZone(row: ZoneRow): Zone {
     defaultClientCode: row.default_client_code ?? null,
     status: row.status,
     blockReason: row.block_reason,
+    zoneGroup: row.zone_group ?? null,
+    operationalPurpose: row.operational_purpose ?? null,
+    description: row.description ?? null,
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
   };
@@ -208,6 +231,9 @@ function mapLocation(row: LocationRow): Location {
     effectiveClientCode,
     status: row.status,
     blockReason: row.block_reason,
+    buildingCode: row.building_code ?? null,
+    floorCode: row.floor_code ?? null,
+    gln: row.gln ?? null,
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
   };
@@ -329,34 +355,71 @@ export class Wh01Repository {
     data: Omit<Warehouse, 'id' | 'createdAt' | 'updatedAt' | 'zoneCount' | 'locationCount'>,
   ): Promise<Warehouse> {
     const id = randomUUID();
+    const hasExtended =
+      data.description !== undefined ||
+      data.gln !== undefined ||
+      data.contactName !== undefined ||
+      data.contactEmail !== undefined ||
+      data.contactPhone !== undefined;
     try {
-      const res = await db.query<WarehouseRow>(
-        `INSERT INTO warehouses (
-           id, code, name, warehouse_type, status, timezone, working_days, shifts,
-           address_line1, address_line2, city, state, postal_code, country, dock_count
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,$11,$12,$13,$14,$15)
-         RETURNING *`,
-        [
-          id,
-          data.code,
-          data.name,
-          data.warehouseType,
-          data.status,
-          data.timezone,
-          JSON.stringify(data.workingDays),
-          JSON.stringify(data.shifts),
-          data.addressLine1,
-          data.addressLine2,
-          data.city,
-          data.state,
-          data.postalCode,
-          data.country,
-          data.dockCount,
-        ],
-      );
+      const res = hasExtended
+        ? await db.query<WarehouseRow>(
+            `INSERT INTO warehouses (
+               id, code, name, warehouse_type, status, timezone, working_days, shifts,
+               address_line1, address_line2, city, state, postal_code, country, dock_count,
+               description, gln, contact_name, contact_email, contact_phone
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+             RETURNING *`,
+            [
+              id,
+              data.code,
+              data.name,
+              data.warehouseType,
+              data.status,
+              data.timezone,
+              JSON.stringify(data.workingDays),
+              JSON.stringify(data.shifts),
+              data.addressLine1,
+              data.addressLine2,
+              data.city,
+              data.state,
+              data.postalCode,
+              data.country,
+              data.dockCount,
+              data.description ?? null,
+              data.gln ?? null,
+              data.contactName ?? null,
+              data.contactEmail ?? null,
+              data.contactPhone ?? null,
+            ],
+          )
+        : await db.query<WarehouseRow>(
+            `INSERT INTO warehouses (
+               id, code, name, warehouse_type, status, timezone, working_days, shifts,
+               address_line1, address_line2, city, state, postal_code, country, dock_count
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,$11,$12,$13,$14,$15)
+             RETURNING *`,
+            [
+              id,
+              data.code,
+              data.name,
+              data.warehouseType,
+              data.status,
+              data.timezone,
+              JSON.stringify(data.workingDays),
+              JSON.stringify(data.shifts),
+              data.addressLine1,
+              data.addressLine2,
+              data.city,
+              data.state,
+              data.postalCode,
+              data.country,
+              data.dockCount,
+            ],
+          );
       return mapWarehouse(res.rows[0]!);
     } catch (err) {
-      handlePgError(err, `Warehouse code "${data.code}" already exists.`);
+      handlePgError(err, `Warehouse code "${data.code}" or GLN already exists.`);
     }
   }
 
@@ -380,6 +443,16 @@ export class Wh01Repository {
            country = COALESCE($12, country),
            dock_count = COALESCE($13, dock_count),
            status = COALESCE($14, status),
+           maintenance_until = CASE
+             WHEN $15::boolean THEN NULL
+             WHEN $16::boolean THEN $17::timestamptz
+             ELSE maintenance_until
+           END,
+           maintenance_reason = CASE
+             WHEN $15::boolean THEN NULL
+             WHEN $18::boolean THEN $19::text
+             ELSE maintenance_reason
+           END,
            updated_at = now()
        WHERE id = $1
        RETURNING *`,
@@ -398,6 +471,11 @@ export class Wh01Repository {
         fields.country ?? null,
         fields.dockCount ?? null,
         fields.status ?? null,
+        Boolean(fields.clearMaintenance),
+        Object.prototype.hasOwnProperty.call(fields, 'maintenanceUntil'),
+        fields.maintenanceUntil ?? null,
+        Object.prototype.hasOwnProperty.call(fields, 'maintenanceReason'),
+        fields.maintenanceReason ?? null,
       ],
     );
     return res.rows[0] ? mapWarehouse(res.rows[0]) : null;
@@ -435,24 +513,50 @@ export class Wh01Repository {
     data: Omit<Zone, 'id' | 'createdAt' | 'updatedAt'>,
   ): Promise<Zone> {
     const id = randomUUID();
+    const hasExtended =
+      data.zoneGroup !== undefined ||
+      data.operationalPurpose !== undefined ||
+      data.description !== undefined;
     try {
       await db.query<ZoneRow>(
-        `INSERT INTO zones (
-           id, warehouse_id, code, name, environment_type, hazard_class,
-           client_allocation_mode, default_client_id, status, block_reason
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [
-          id,
-          data.warehouseId,
-          data.code,
-          data.name,
-          data.environmentType,
-          data.hazardClass,
-          data.clientAllocationMode,
-          data.defaultClientId,
-          data.status,
-          data.blockReason,
-        ],
+        hasExtended
+          ? `INSERT INTO zones (
+               id, warehouse_id, code, name, environment_type, hazard_class,
+               client_allocation_mode, default_client_id, status, block_reason,
+               zone_group, operational_purpose, description
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`
+          : `INSERT INTO zones (
+               id, warehouse_id, code, name, environment_type, hazard_class,
+               client_allocation_mode, default_client_id, status, block_reason
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        hasExtended
+          ? [
+              id,
+              data.warehouseId,
+              data.code,
+              data.name,
+              data.environmentType,
+              data.hazardClass,
+              data.clientAllocationMode,
+              data.defaultClientId,
+              data.status,
+              data.blockReason,
+              data.zoneGroup ?? null,
+              data.operationalPurpose ?? null,
+              data.description ?? null,
+            ]
+          : [
+              id,
+              data.warehouseId,
+              data.code,
+              data.name,
+              data.environmentType,
+              data.hazardClass,
+              data.clientAllocationMode,
+              data.defaultClientId,
+              data.status,
+              data.blockReason,
+            ],
       );
       return (await this.getZoneById(db, data.warehouseId, id))!;
     } catch (err) {
@@ -623,19 +727,36 @@ export class Wh01Repository {
     >,
   ): Promise<Location> {
     const id = randomUUID();
+    const hasExtended =
+      data.buildingCode !== undefined ||
+      data.floorCode !== undefined ||
+      data.gln !== undefined;
     try {
       await db.query(
-        `INSERT INTO locations (
-           id, warehouse_id, zone_id, parent_location_id,
-           location_code, barcode_value, qr_payload, level_type, location_type,
-           is_leaf_storable, is_putaway_eligible, is_picking_eligible,
-           is_replenishment_eligible, is_receiving_eligible, is_dispatch_eligible,
-           capacity_enforcement, max_weight, weight_unit, max_volume, volume_unit,
-           max_units, unit_of_measure, length_val, width_val, height_val, dimension_unit,
-           client_allocation_override, override_client_id, status, block_reason
-         ) VALUES (
-           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30
-         )`,
+        hasExtended
+          ? `INSERT INTO locations (
+               id, warehouse_id, zone_id, parent_location_id,
+               location_code, barcode_value, qr_payload, level_type, location_type,
+               is_leaf_storable, is_putaway_eligible, is_picking_eligible,
+               is_replenishment_eligible, is_receiving_eligible, is_dispatch_eligible,
+               capacity_enforcement, max_weight, weight_unit, max_volume, volume_unit,
+               max_units, unit_of_measure, length_val, width_val, height_val, dimension_unit,
+               client_allocation_override, override_client_id, status, block_reason,
+               building_code, floor_code, gln
+             ) VALUES (
+               $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33
+             )`
+          : `INSERT INTO locations (
+               id, warehouse_id, zone_id, parent_location_id,
+               location_code, barcode_value, qr_payload, level_type, location_type,
+               is_leaf_storable, is_putaway_eligible, is_picking_eligible,
+               is_replenishment_eligible, is_receiving_eligible, is_dispatch_eligible,
+               capacity_enforcement, max_weight, weight_unit, max_volume, volume_unit,
+               max_units, unit_of_measure, length_val, width_val, height_val, dimension_unit,
+               client_allocation_override, override_client_id, status, block_reason
+             ) VALUES (
+               $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30
+             )`,
         [
           id,
           data.warehouseId,
@@ -667,6 +788,9 @@ export class Wh01Repository {
           data.overrideClientId,
           data.status,
           data.blockReason,
+          ...(hasExtended
+            ? [data.buildingCode ?? null, data.floorCode ?? null, data.gln ?? null]
+            : []),
         ],
       );
       return (await this.getLocationById(db, data.warehouseId, id))!;

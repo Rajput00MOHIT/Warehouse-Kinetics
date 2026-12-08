@@ -99,8 +99,14 @@ export const ShiftScheduleSchema = z.object({
   warehouseCode: z.string().optional(),
   shiftName: z.string(),
   scheduleDate: z.string(),
+  scheduleDay: z.string().optional(),
+  timezone: z.string().optional(),
   startTime: z.string(),
   endTime: z.string(),
+  isOvernight: z.boolean().optional(),
+  durationMinutes: z.number().optional(),
+  plannedStartAt: z.string().nullable().optional(),
+  plannedEndAt: z.string().nullable().optional(),
   supervisorId: z.string().uuid().nullable().optional(),
   supervisorName: z.string().nullable().optional(),
   status: ShiftScheduleStatusSchema,
@@ -117,16 +123,51 @@ export const ShiftScheduleSchema = z.object({
 });
 export type ShiftSchedule = z.infer<typeof ShiftScheduleSchema>;
 
-export const CreateShiftScheduleSchema = z.object({
+export const AttendanceRecordStatusSchema = z.enum([
+  'clocked_in',
+  'on_break',
+  'clocked_out',
+  'absent',
+  'excused',
+]);
+export type AttendanceRecordStatus = z.infer<typeof AttendanceRecordStatusSchema>;
+
+export const AttendanceRecordSchema = z.object({
+  id: z.string().uuid(),
   warehouseId: z.string().uuid(),
-  shiftName: z.string().min(1, 'Shift name is required').max(64),
-  scheduleDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
-  startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time must be HH:MM'),
-  endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time must be HH:MM'),
-  supervisorId: z.string().uuid().optional(),
-  targetHeadcount: z.number().int().min(1).default(1),
-  notes: z.string().max(1000).optional(),
+  userId: z.string().uuid(),
+  employeeId: z.string().nullable().optional(),
+  shiftScheduleId: z.string().uuid().nullable().optional(),
+  shiftAssignmentId: z.string().uuid().nullable().optional(),
+  clockInAt: z.string(),
+  clockOutAt: z.string().nullable().optional(),
+  attendanceDate: z.string(),
+  attendanceDay: z.string(),
+  timezone: z.string(),
+  lateArrivalMinutes: z.number().int().nonnegative(),
+  earlyDepartureMinutes: z.number().int().nonnegative().nullable().optional(),
+  workedMinutes: z.number().int().nonnegative().nullable().optional(),
+  status: AttendanceRecordStatusSchema,
+  notes: z.string().nullable().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
 });
+export type AttendanceRecord = z.infer<typeof AttendanceRecordSchema>;
+
+export const CreateShiftScheduleSchema = z
+  .object({
+    warehouseId: z.string().uuid(),
+    shiftName: z.string().trim().min(1, 'Shift name is required').max(64),
+    scheduleDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
+    startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time must be HH:MM (24h)'),
+    endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time must be HH:MM (24h)'),
+    supervisorId: z.string().uuid().optional(),
+    targetHeadcount: z.number().int().min(1).default(1),
+    notes: z.string().max(1000).optional(),
+  })
+  .refine((d) => d.startTime !== d.endTime, {
+    message: 'Start time and end time cannot be identical',
+  });
 export type CreateShiftScheduleInput = z.infer<typeof CreateShiftScheduleSchema>;
 
 export const AssignShiftWorkerSchema = z.object({

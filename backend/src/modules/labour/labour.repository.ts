@@ -43,8 +43,14 @@ export interface ShiftScheduleDbRow {
   warehouse_code?: string;
   shift_name: string;
   schedule_date: string;
+  schedule_day?: string | null;
+  timezone?: string | null;
   start_time: string;
   end_time: string;
+  is_overnight?: boolean | null;
+  duration_minutes?: number | null;
+  planned_start_at?: Date | null;
+  planned_end_at?: Date | null;
   supervisor_id: string | null;
   supervisor_name?: string | null;
   status: ShiftScheduleStatus;
@@ -128,8 +134,14 @@ export function mapShiftScheduleRow(row: ShiftScheduleDbRow, assignments?: Shift
     warehouseCode: row.warehouse_code,
     shiftName: row.shift_name,
     scheduleDate: typeof row.schedule_date === 'string' ? row.schedule_date.substring(0, 10) : new Date(row.schedule_date).toISOString().substring(0, 10),
+    scheduleDay: row.schedule_day ?? undefined,
+    timezone: row.timezone ?? undefined,
     startTime: row.start_time,
     endTime: row.end_time,
+    isOvernight: row.is_overnight ?? (row.end_time < row.start_time),
+    durationMinutes: row.duration_minutes ?? undefined,
+    plannedStartAt: row.planned_start_at ? row.planned_start_at.toISOString() : null,
+    plannedEndAt: row.planned_end_at ? row.planned_end_at.toISOString() : null,
     supervisorId: row.supervisor_id,
     supervisorName: row.supervisor_name,
     status: row.status,
@@ -447,33 +459,57 @@ export class LabourRepository {
     return mapShiftScheduleRow(res.rows[0], assignments);
   }
 
+  async getWarehouseTimezone(db: SqlQueryable, warehouseId: string): Promise<string> {
+    const res = await db.query<{ timezone: string | null }>(
+      `SELECT timezone FROM warehouses WHERE id = $1`,
+      [warehouseId],
+    );
+    return res.rows[0]?.timezone || 'UTC';
+  }
+
   async createShiftSchedule(
     db: SqlQueryable,
     id: string,
     input: CreateShiftScheduleInput,
     createdBy: string,
+    windowMeta: {
+      timezone: string;
+      scheduleDay: string;
+      isOvernight: boolean;
+      durationMinutes: number;
+      plannedStartAt: Date;
+      plannedEndAt: Date;
+    },
   ): Promise<ShiftSchedule> {
     const sql = `
       INSERT INTO shift_schedules (
-        id, warehouse_id, shift_name, schedule_date, start_time, end_time,
+        id, warehouse_id, shift_name, schedule_date, schedule_day, timezone,
+        start_time, end_time, is_overnight, duration_minutes,
+        planned_start_at, planned_end_at,
         supervisor_id, status, target_headcount, notes, created_by
       )
-      VALUES ($1, $2, $3, $4::date, $5, $6, $7, 'scheduled', $8, $9, $10)
+      VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'scheduled', $14, $15, $16)
       RETURNING *
     `;
-    const res = await db.query<ShiftScheduleDbRow>(sql, [
+    await db.query<ShiftScheduleDbRow>(sql, [
       id,
       input.warehouseId,
-      input.shiftName,
+      input.shiftName.trim(),
       input.scheduleDate,
+      windowMeta.scheduleDay,
+      windowMeta.timezone,
       input.startTime,
       input.endTime,
+      windowMeta.isOvernight,
+      windowMeta.durationMinutes,
+      windowMeta.plannedStartAt,
+      windowMeta.plannedEndAt,
       input.supervisorId || null,
       input.targetHeadcount || 1,
       input.notes || null,
       createdBy,
     ]);
-    return mapShiftScheduleRow(res.rows[0]!);
+    return (await this.findShiftScheduleById(db, id))!;
   }
 
   async updateShiftScheduleStatus(
@@ -715,7 +751,8 @@ export class LabourRepository {
           SELECT COUNT(sa.id)
           FROM shift_assignments sa
           JOIN shift_schedules s ON s.id = sa.shift_schedule_id
-          WHERE s.schedule_date = CURRENT_DATE
+          JOIN warehouses w ON w.id = s.warehouse_id
+          WHERE s.schedule_date = (CURRENT_TIMESTAMP AT TIME ZONE COALESCE(NULLIF(w.timezone, ''), 'UTC'))::date
           ${whFilterSched}
         ), 0) AS total_scheduled,
 
@@ -723,7 +760,9 @@ export class LabourRepository {
           SELECT COUNT(sa.id)
           FROM shift_assignments sa
           JOIN shift_schedules s ON s.id = sa.shift_schedule_id
-          WHERE s.schedule_date = CURRENT_DATE AND sa.attendance_status = 'checked_in'
+          JOIN warehouses w ON w.id = s.warehouse_id
+          WHERE s.schedule_date = (CURRENT_TIMESTAMP AT TIME ZONE COALESCE(NULLIF(w.timezone, ''), 'UTC'))::date
+            AND sa.attendance_status = 'checked_in'
           ${whFilterSched}
         ), 0) AS active_clocked_in,
 
@@ -731,7 +770,9 @@ export class LabourRepository {
           SELECT COUNT(sa.id)
           FROM shift_assignments sa
           JOIN shift_schedules s ON s.id = sa.shift_schedule_id
-          WHERE s.schedule_date = CURRENT_DATE AND sa.attendance_status = 'on_break'
+          JOIN warehouses w ON w.id = s.warehouse_id
+          WHERE s.schedule_date = (CURRENT_TIMESTAMP AT TIME ZONE COALESCE(NULLIF(w.timezone, ''), 'UTC'))::date
+            AND sa.attendance_status = 'on_break'
           ${whFilterSched}
         ), 0) AS on_break,
 
@@ -739,7 +780,9 @@ export class LabourRepository {
           SELECT COUNT(sa.id)
           FROM shift_assignments sa
           JOIN shift_schedules s ON s.id = sa.shift_schedule_id
-          WHERE s.schedule_date = CURRENT_DATE AND sa.attendance_status = 'checked_out'
+          JOIN warehouses w ON w.id = s.warehouse_id
+          WHERE s.schedule_date = (CURRENT_TIMESTAMP AT TIME ZONE COALESCE(NULLIF(w.timezone, ''), 'UTC'))::date
+            AND sa.attendance_status = 'checked_out'
           ${whFilterSched}
         ), 0) AS completed_shifts_today,
 
@@ -747,7 +790,8 @@ export class LabourRepository {
           SELECT SUM(COALESCE(sa.worked_minutes, 0)) / 60.0
           FROM shift_assignments sa
           JOIN shift_schedules s ON s.id = sa.shift_schedule_id
-          WHERE s.schedule_date = CURRENT_DATE
+          JOIN warehouses w ON w.id = s.warehouse_id
+          WHERE s.schedule_date = (CURRENT_TIMESTAMP AT TIME ZONE COALESCE(NULLIF(w.timezone, ''), 'UTC'))::date
           ${whFilterSched}
         ), 0) AS total_hours_logged
     `;

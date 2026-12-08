@@ -6,6 +6,11 @@ import type { DbPool } from '../src/db/connection.js';
 import type { TestPrincipalResolver } from '../src/middleware/auth.js';
 import { runMigrations } from '../src/db/migrator.js';
 import { buildApp } from '../src/app.js';
+import {
+  generateSsccFromPrefix,
+  validateBarcodeFormat,
+  validateSsccAgainstPrefix,
+} from '../src/modules/wh03/wh03.barcode.utils.js';
 
 const wh03TestPrincipalResolver: TestPrincipalResolver = async (request) => {
   if (request.headers['x-unauthenticated'] === 'true') return;
@@ -451,5 +456,34 @@ describe('WH-03 Product & Master Data API + DB Integration', () => {
     });
     expect(rerun.applied).toHaveLength(0);
     expect(rerun.skipped).toContain('0006_wh03_product_master.sql');
+  });
+});
+
+describe('WH-03 Barcode Format & GS1 Check Digit Validation', () => {
+  it('validates GS1 mod-10 check digits for EAN13, UPC, GTIN14, and SSCC', () => {
+    expect(validateBarcodeFormat('4006381333931', 'EAN13')).toBeNull();
+    expect(validateBarcodeFormat('4006381333932', 'EAN13')).toContain('Invalid EAN13 check digit');
+
+    expect(validateBarcodeFormat('036000291452', 'UPC')).toBeNull();
+    expect(validateBarcodeFormat('036000291453', 'UPC')).toContain('Invalid UPC check digit');
+
+    expect(validateBarcodeFormat('10614141123459', 'GTIN14')).toBeNull();
+    expect(validateBarcodeFormat('10614141123450', 'GTIN14')).toContain('Invalid GTIN14 check digit');
+
+    expect(validateBarcodeFormat('006141411234567890', 'SSCC')).toBeNull();
+    expect(validateBarcodeFormat('006141411234567891', 'SSCC')).toContain('Invalid SSCC check digit');
+  });
+
+  it('generates and validates 18-digit SSCCs against licensed GS1 company prefixes', () => {
+    const sscc = generateSsccFromPrefix({
+      extensionDigit: '0',
+      companyPrefix: '614141',
+      serialSequence: 123456789,
+    });
+    expect(sscc).toHaveLength(18);
+    expect(sscc.startsWith('06141410123456789')).toBe(true);
+    expect(validateBarcodeFormat(sscc, 'SSCC')).toBeNull();
+    expect(validateSsccAgainstPrefix(sscc, '614141')).toBeNull();
+    expect(validateSsccAgainstPrefix(sscc, '999999')).toContain('does not match licensed GS1 Company Prefix');
   });
 });

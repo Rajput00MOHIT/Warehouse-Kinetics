@@ -14,7 +14,9 @@ import {
   type LocationLevelType,
   type LocationStatus,
   type LocationType,
+  type MultiTierLocationPreviewResult,
   type Warehouse,
+  type WarehouseReadinessReport,
   type Zone,
   type ZoneStatus,
 } from '@ops/contracts';
@@ -45,18 +47,31 @@ import { AppShell } from '../../layouts/AppShell.js';
 import {
   bulkCreateLocations,
   changeLocationStatus,
+  changeWarehouseStatus,
   changeZoneStatus,
   createLocation,
+  createMultiTierLocations,
   createZone,
+  getLocationLabel,
   getWarehouse,
+  getWarehouseReadiness,
   listAuditLogs,
   listLocations,
   listZones,
   previewBulkLocations,
+  previewMultiTierLocations,
   updateLocation,
   updateWarehouse,
   updateZone,
 } from '../../services/wh01Client.js';
+import {
+  LEVEL_DISPLAY_NAME,
+  filterValidParentLocations,
+  getMissingParentMessage,
+  getPermittedParentInfo,
+  suggestLocationCode,
+  validateCreateLocationInput,
+} from './locationHierarchyHelpers.js';
 
 const LOC_STATUS_TONE: Record<LocationStatus, StatusTone> = {
   active: 'success',
@@ -96,6 +111,8 @@ export function WarehouseDetailPage() {
     hasAnyRole(WH01_STATUS_ROLES) && (!warehouseId || canAccessWarehouse(warehouseId));
 
   const [warehouse, setWarehouse] = useState<Warehouse | null>(null);
+  const [readiness, setReadiness] = useState<WarehouseReadinessReport | null>(null);
+  const [labelPreview, setLabelPreview] = useState<{ code: string; svg: string } | null>(null);
   const [zones, setZones] = useState<Zone[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -127,11 +144,13 @@ export function WarehouseDetailPage() {
   const [locZoneId, setLocZoneId] = useState('');
   const [locParentId, setLocParentId] = useState('');
   const [locCode, setLocCode] = useState('');
+  const [locCodeManuallyEdited, setLocCodeManuallyEdited] = useState(false);
   const [locLevel, setLocLevel] = useState<LocationLevelType>('bin');
   const [locType, setLocType] = useState<LocationType>('storage');
   const [maxWeight, setMaxWeight] = useState('');
   const [maxUnits, setMaxUnits] = useState('');
   const [locErr, setLocErr] = useState<string | null>(null);
+  const [allLocations, setAllLocations] = useState<Location[]>([]);
 
   // Bulk Location Drawer
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -142,6 +161,13 @@ export function WarehouseDetailPage() {
   const [bulkType, setBulkType] = useState<LocationType>('storage');
   const [bulkStart, setBulkStart] = useState('1');
   const [bulkEnd, setBulkEnd] = useState('10');
+  const [bulkMode, setBulkMode] = useState<'single' | 'multi_tier'>('single');
+  const [mtAisleStart, setMtAisleStart] = useState('1');
+  const [mtAisleEnd, setMtAisleEnd] = useState('2');
+  const [mtRackCount, setMtRackCount] = useState('2');
+  const [mtShelfCount, setMtShelfCount] = useState('2');
+  const [mtBinCount, setMtBinCount] = useState('2');
+  const [mtPreview, setMtPreview] = useState<MultiTierLocationPreviewResult | null>(null);
   const [bulkPreview, setBulkPreview] = useState<BulkLocationPreviewResult | null>(null);
   const [bulkErr, setBulkErr] = useState<string | null>(null);
 
@@ -193,8 +219,9 @@ export function WarehouseDetailPage() {
     setLoading(true);
     setError(null);
     try {
-      const [wh, zRes, lRes, aRes] = await Promise.all([
+      const [wh, rd, zRes, lRes, allLRes, aRes] = await Promise.all([
         getWarehouse(warehouseId),
+        getWarehouseReadiness(warehouseId),
         listZones(warehouseId),
         listLocations(warehouseId, {
           page: locPage,
@@ -203,11 +230,14 @@ export function WarehouseDetailPage() {
           ...(locTypeFilter ? { locationType: locTypeFilter as LocationType } : {}),
           ...(locSearch.trim() ? { search: locSearch.trim() } : {}),
         }),
+        listLocations(warehouseId, { page: 1, pageSize: 100 }),
         listAuditLogs(warehouseId, 1, 25),
       ]);
       setWarehouse(wh);
+      setReadiness(rd);
       setZones(zRes.items);
       setLocations(lRes.items);
+      setAllLocations(allLRes.items);
       setLocTotalPages(lRes.pagination.totalPages);
       setLocTotalItems(lRes.pagination.totalItems);
       setAuditLogs(aRes.items);
@@ -249,14 +279,52 @@ export function WarehouseDetailPage() {
     }
   };
 
+  const parentPool = allLocations.length > 0 ? allLocations : locations;
+  const locParentInfo = getPermittedParentInfo(locLevel);
+  const validLocParents = filterValidParentLocations(parentPool, locZoneId, locLevel);
+  const selectedLocParent = validLocParents.find((l) => l.id === locParentId);
+  const missingLocParentMsg = validLocParents.length === 0 ? getMissingParentMessage(locLevel) : null;
+  const suggestedLocCode = suggestLocationCode(locLevel, selectedLocParent, parentPool);
+
+  useEffect(() => {
+    if (!locDrawerOpen) return;
+    const stillValid = locParentId
+      ? validLocParents.some((p) => p.id === locParentId)
+      : locParentInfo.allowsRoot;
+    if (!stillValid) {
+      setLocParentId('');
+    }
+  }, [locDrawerOpen, locZoneId, locLevel, locParentId, locParentInfo.allowsRoot, validLocParents]);
+
+  useEffect(() => {
+    if (!locDrawerOpen || locCodeManuallyEdited) return;
+    setLocCode(suggestedLocCode);
+  }, [locDrawerOpen, locCodeManuallyEdited, suggestedLocCode]);
+
   const handleCreateLocation = async (e: FormEvent) => {
     e.preventDefault();
     setLocErr(null);
+
+    const validationError = validateCreateLocationInput({
+      zoneId: locZoneId,
+      levelType: locLevel,
+      parentLocationId: locParentId,
+      parentLocation: selectedLocParent,
+      locationCode: locCode,
+      maxWeight,
+      maxUnits,
+    });
+    if (validationError) {
+      setLocErr(validationError);
+      return;
+    }
+
+    const normalizedCode = locCode.trim().toUpperCase();
     try {
       await createLocation(warehouseId, {
         zoneId: locZoneId,
         parentLocationId: locParentId || null,
-        locationCode: locCode,
+        locationCode: normalizedCode,
         levelType: locLevel,
         locationType: locType,
         clientAllocationOverride: 'inherit',
@@ -270,9 +338,11 @@ export function WarehouseDetailPage() {
             }
           : {}),
       });
-      pushToast({ title: 'Location created', description: `${locCode.toUpperCase()} added.`, tone: 'success' });
+      pushToast({ title: 'Location created', description: `${normalizedCode} added.`, tone: 'success' });
       setLocDrawerOpen(false);
       setLocCode('');
+      setLocCodeManuallyEdited(false);
+      setLocParentId('');
       setMaxWeight('');
       setMaxUnits('');
       await loadAll();
@@ -544,25 +614,34 @@ export function WarehouseDetailPage() {
                     : []),
                   ...(canChangeStatus
                     ? [
-                        {
-                          id: 'block-zone',
-                          label: 'Block Zone',
-                          disabled: r.status === 'blocked',
-                          onSelect: () => setZoneStatusTarget({ zone: r, nextStatus: 'blocked' }),
-                        },
-                        {
-                          id: 'activate-zone',
-                          label: 'Activate Zone',
-                          disabled: r.status === 'active',
-                          onSelect: () => setZoneStatusTarget({ zone: r, nextStatus: 'active' }),
-                        },
-                        {
-                          id: 'deactivate-zone',
-                          label: 'Deactivate',
-                          destructive: true,
-                          disabled: r.status === 'inactive',
-                          onSelect: () => setZoneStatusTarget({ zone: r, nextStatus: 'inactive' }),
-                        },
+                        ...(r.status !== 'blocked'
+                          ? [
+                              {
+                                id: 'block-zone',
+                                label: 'Block Zone',
+                                onSelect: () => setZoneStatusTarget({ zone: r, nextStatus: 'blocked' }),
+                              },
+                            ]
+                          : []),
+                        ...(r.status !== 'active'
+                          ? [
+                              {
+                                id: 'activate-zone',
+                                label: 'Activate Zone',
+                                onSelect: () => setZoneStatusTarget({ zone: r, nextStatus: 'active' }),
+                              },
+                            ]
+                          : []),
+                        ...(r.status !== 'inactive'
+                          ? [
+                              {
+                                id: 'deactivate-zone',
+                                label: 'Deactivate',
+                                destructive: true,
+                                onSelect: () => setZoneStatusTarget({ zone: r, nextStatus: 'inactive' }),
+                              },
+                            ]
+                          : []),
                       ]
                     : []),
                 ]}
@@ -618,6 +697,21 @@ export function WarehouseDetailPage() {
                   </IconButton>
                 }
                 items={[
+                  {
+                    id: 'print-label',
+                    label: 'Print Label',
+                    onSelect: () => {
+                      void getLocationLabel(warehouseId, r.id)
+                        .then((res) => setLabelPreview({ code: r.locationCode, svg: res.svgMarkup }))
+                        .catch((err) =>
+                          pushToast({
+                            tone: 'danger',
+                            title: 'Label failed',
+                            description: err instanceof Error ? err.message : 'Unable to generate label.',
+                          }),
+                        );
+                    },
+                  },
                   ...(canWrite
                     ? [
                         {
@@ -629,25 +723,34 @@ export function WarehouseDetailPage() {
                     : []),
                   ...(canChangeStatus
                     ? [
-                        {
-                          id: 'block',
-                          label: 'Block Location',
-                          disabled: r.status === 'blocked',
-                          onSelect: () => setLocStatusTarget({ location: r, nextStatus: 'blocked' }),
-                        },
-                        {
-                          id: 'activate',
-                          label: 'Activate Location',
-                          disabled: r.status === 'active',
-                          onSelect: () => setLocStatusTarget({ location: r, nextStatus: 'active' }),
-                        },
-                        {
-                          id: 'deactivate',
-                          label: 'Deactivate',
-                          destructive: true,
-                          disabled: r.status === 'inactive',
-                          onSelect: () => setLocStatusTarget({ location: r, nextStatus: 'inactive' }),
-                        },
+                        ...(r.status !== 'blocked'
+                          ? [
+                              {
+                                id: 'block',
+                                label: 'Block Location',
+                                onSelect: () => setLocStatusTarget({ location: r, nextStatus: 'blocked' }),
+                              },
+                            ]
+                          : []),
+                        ...(r.status !== 'active'
+                          ? [
+                              {
+                                id: 'activate',
+                                label: 'Activate Location',
+                                onSelect: () => setLocStatusTarget({ location: r, nextStatus: 'active' }),
+                              },
+                            ]
+                          : []),
+                        ...(r.status !== 'inactive'
+                          ? [
+                              {
+                                id: 'deactivate',
+                                label: 'Deactivate',
+                                destructive: true,
+                                onSelect: () => setLocStatusTarget({ location: r, nextStatus: 'inactive' }),
+                              },
+                            ]
+                          : []),
                       ]
                     : []),
                 ]}
@@ -726,9 +829,44 @@ export function WarehouseDetailPage() {
         items={[
           { id: 'locations', label: `Locations (${locTotalItems})` },
           { id: 'zones', label: `Zones (${zones.length})` },
+          {
+            id: 'readiness',
+            label: `Readiness (${readiness ? (readiness.canActivate ? 'Ready' : `${readiness.blockingCount} Blocker`) : '...'})`,
+          },
           { id: 'audit', label: `Audit Log (${auditLogs.length})` },
         ]}
       />
+
+      {labelPreview ? (
+        <div style={{ marginTop: 'var(--space-3)' }}>
+          <Alert tone="info" title={`Location Label: ${labelPreview.code}`}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap', marginTop: '6px' }}>
+              <div
+                style={{ background: '#fff', padding: '8px', border: '1px solid var(--color-border)', borderRadius: '4px' }}
+                dangerouslySetInnerHTML={{ __html: labelPreview.svg }}
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  const blob = new Blob([labelPreview.svg], { type: 'image/svg+xml' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${labelPreview.code}.svg`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                Download SVG Label
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setLabelPreview(null)}>
+                Dismiss
+              </Button>
+            </div>
+          </Alert>
+        </div>
+      ) : null}
 
       {activeTab === 'locations' ? (
         <>
@@ -796,6 +934,57 @@ export function WarehouseDetailPage() {
           emptyTitle="No zones configured"
           emptyDescription="Add a Zone to define environment, hazard, and client ownership defaults."
         />
+      ) : null}
+
+      {activeTab === 'readiness' && readiness ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)', marginTop: 'var(--space-4)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+            <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+              <StatusBadge tone={readiness.canActivate ? 'success' : 'danger'}>
+                {readiness.canActivate ? 'Ready for Operations' : `${readiness.blockingCount} Activation Blocker(s)`}
+              </StatusBadge>
+              <StatusBadge tone="neutral">{`${readiness.warningCount} Warning(s)`}</StatusBadge>
+              <StatusBadge tone="neutral">{`${readiness.informationalCount} Info`}</StatusBadge>
+            </div>
+            {canChangeStatus && warehouse.status !== 'active' ? (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={!readiness.canActivate}
+                onClick={async () => {
+                  try {
+                    await changeWarehouseStatus(warehouseId, {
+                      status: 'active',
+                      reason: 'Activated after readiness verification',
+                    });
+                    pushToast({ title: 'Warehouse activated', tone: 'success' });
+                    await loadAll();
+                  } catch (err) {
+                    pushToast({
+                      title: 'Activation blocked',
+                      description: err instanceof Error ? err.message : 'Unable to activate.',
+                      tone: 'danger',
+                    });
+                  }
+                }}
+              >
+                Activate Warehouse
+              </Button>
+            ) : null}
+          </div>
+          <DataTable
+            columns={[
+              { key: 'severity', header: 'Severity', render: (r) => <StatusBadge tone={r.severity === 'blocking' ? 'danger' : r.severity === 'warning' ? 'warning' : 'neutral'}>{r.severity}</StatusBadge> },
+              { key: 'category', header: 'Area', render: (r) => r.category },
+              { key: 'message', header: 'Finding', render: (r) => r.message },
+              { key: 'fix', header: 'Recommended Action', render: (r) => r.recommendedCorrection },
+            ]}
+            rows={readiness.issues}
+            getRowKey={(r) => r.code}
+            emptyTitle="100% Warehouse Readiness"
+            emptyDescription="All structural, zone, location, operational area, and identification checks passed."
+          />
+        </div>
       ) : null}
 
       {activeTab === 'audit' ? (
@@ -876,7 +1065,10 @@ export function WarehouseDetailPage() {
             <Select
               id="l-zone"
               value={locZoneId}
-              onChange={(e) => setLocZoneId(e.target.value)}
+              onChange={(e) => {
+                setLocZoneId(e.target.value);
+                setLocParentId('');
+              }}
               options={zones.map((z) => ({ value: z.id, label: `${z.code} — ${z.name}` }))}
             />
           </FormField>
@@ -887,30 +1079,92 @@ export function WarehouseDetailPage() {
               onChange={(e) => {
                 const nextLevel = e.target.value as LocationLevelType;
                 setLocLevel(nextLevel);
-                if (nextLevel === 'dock' && locType === 'storage') {
-                  setLocType('receiving');
-                } else if (nextLevel === 'staging_bay' && locType === 'storage') {
+                setLocParentId('');
+                if (nextLevel === 'dock') {
+                  setLocType('dock');
+                } else if (nextLevel === 'staging_bay') {
                   setLocType('staging');
+                } else if (locType === 'dock' || locType === 'staging') {
+                  setLocType('storage');
                 }
               }}
               options={LEVEL_OPTIONS}
             />
           </FormField>
-          <FormField id="l-parent" label="Parent Location (Optional for Root/Flat)">
+          <FormField
+            id="l-parent"
+            label={
+              locParentInfo.allowsRoot
+                ? 'Parent Location (Optional for Root)'
+                : `Parent Location (${locParentInfo.requiredParentLevels.map((l) => LEVEL_DISPLAY_NAME[l]).join(' / ')})`
+            }
+            required={!locParentInfo.allowsRoot}
+          >
             <Select
               id="l-parent"
+              required={!locParentInfo.allowsRoot}
+              disabled={!locParentInfo.allowsRoot && validLocParents.length === 0}
               value={locParentId}
               onChange={(e) => setLocParentId(e.target.value)}
               options={[
-                { value: '', label: 'None (Root / Flat Location)' },
-                ...locations
-                  .filter((l) => !l.isLeafStorable && l.zoneId === locZoneId)
-                  .map((l) => ({ value: l.id, label: `${l.locationCode} (${l.levelType})` })),
+                ...(locParentInfo.allowsRoot
+                  ? [{ value: '', label: 'None (Root Location)' }]
+                  : [
+                      {
+                        value: '',
+                        label:
+                          validLocParents.length > 0
+                            ? `Select parent ${locParentInfo.requiredParentLevels.map((l) => LEVEL_DISPLAY_NAME[l]).join(' / ')}...`
+                            : 'No valid parent available',
+                      },
+                    ]),
+                ...validLocParents.map((l) => ({ value: l.id, label: `${l.locationCode} (${LEVEL_DISPLAY_NAME[l.levelType]})` })),
               ]}
             />
+            {missingLocParentMsg ? (
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-warning-text, #92400e)', marginTop: '4px' }}>
+                {missingLocParentMsg}
+              </div>
+            ) : null}
           </FormField>
           <FormField id="l-code" label="Location Code" required>
-            <Input id="l-code" required value={locCode} onChange={(e) => setLocCode(e.target.value.toUpperCase())} placeholder="Z01-A01-R01-S01-B01" />
+            <Input
+              id="l-code"
+              required
+              value={locCode}
+              onChange={(e) => {
+                setLocCodeManuallyEdited(true);
+                setLocCode(e.target.value.toUpperCase());
+              }}
+              placeholder={suggestedLocCode}
+            />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px', fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
+              <span>
+                {selectedLocParent
+                  ? `Inherits parent prefix: ${selectedLocParent.locationCode}-`
+                  : 'Root location code (e.g. A01)'}
+              </span>
+              {locCodeManuallyEdited ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocCodeManuallyEdited(false);
+                    setLocCode(suggestedLocCode);
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    color: 'var(--color-primary)',
+                    cursor: 'pointer',
+                    fontSize: 'var(--text-xs)',
+                    textDecoration: 'underline',
+                  }}
+                >
+                  Use suggested ({suggestedLocCode})
+                </button>
+              ) : null}
+            </div>
           </FormField>
           <FormField id="l-type" label="Operational Type" required>
             <Select
@@ -919,17 +1173,34 @@ export function WarehouseDetailPage() {
               onChange={(e) => setLocType(e.target.value as LocationType)}
               options={LOCATION_TYPE_OPTIONS}
             />
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)', marginTop: '4px' }}>
+              <strong>Storage:</strong> standard inventory bins &amp; racks. <strong>Staging:</strong> temporary operational holding area for inbound/outbound waves.
+            </div>
           </FormField>
           <div className="grid-2">
             <FormField id="l-wt" label="Max Weight (kg)">
-              <Input id="l-wt" type="number" min={1} value={maxWeight} onChange={(e) => setMaxWeight(e.target.value)} />
+              <Input
+                id="l-wt"
+                type="number"
+                min={0.01}
+                step="any"
+                value={maxWeight}
+                onChange={(e) => setMaxWeight(e.target.value)}
+              />
             </FormField>
             <FormField id="l-units" label="Max Cartons">
-              <Input id="l-units" type="number" min={1} value={maxUnits} onChange={(e) => setMaxUnits(e.target.value)} />
+              <Input
+                id="l-units"
+                type="number"
+                min={1}
+                step={1}
+                value={maxUnits}
+                onChange={(e) => setMaxUnits(e.target.value)}
+              />
             </FormField>
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)' }}>
-            <Button variant="secondary" onClick={() => setLocDrawerOpen(false)}>Cancel</Button>
+            <Button type="button" variant="secondary" onClick={() => setLocDrawerOpen(false)}>Cancel</Button>
             <Button type="submit" variant="primary">Create Location</Button>
           </div>
         </form>
@@ -939,6 +1210,22 @@ export function WarehouseDetailPage() {
       <Drawer open={bulkOpen} title="Bulk Generate Locations" onClose={() => setBulkOpen(false)}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
           {bulkErr ? <div className="ops-error-text" role="alert">{bulkErr}</div> : null}
+          <FormField id="b-mode" label="Generation Mode">
+            <Select
+              id="b-mode"
+              value={bulkMode}
+              onChange={(e) => {
+                setBulkMode(e.target.value as 'single' | 'multi_tier');
+                setBulkPreview(null);
+                setMtPreview(null);
+                setBulkErr(null);
+              }}
+              options={[
+                { value: 'single', label: 'Single Level Range' },
+                { value: 'multi_tier', label: 'Multi-Tier Wizard (Aisle × Rack × Shelf × Bin)' },
+              ]}
+            />
+          </FormField>
           <FormField id="b-zone" label="Zone" required>
             <Select
               id="b-zone"
@@ -947,73 +1234,191 @@ export function WarehouseDetailPage() {
               options={zones.map((z) => ({ value: z.id, label: `${z.code} — ${z.name}` }))}
             />
           </FormField>
-          <FormField id="b-level" label="Level Type" required>
-            <Select
-              id="b-level"
-              value={bulkLevel}
-              onChange={(e) => setBulkLevel(e.target.value as LocationLevelType)}
-              options={LEVEL_OPTIONS}
-            />
-          </FormField>
-          <FormField id="b-parent" label="Parent Location">
-            <Select
-              id="b-parent"
-              value={bulkParentId}
-              onChange={(e) => setBulkParentId(e.target.value)}
-              options={[
-                { value: '', label: 'None (Root / Flat)' },
-                ...locations
-                  .filter((l) => !l.isLeafStorable && l.zoneId === bulkZoneId)
-                  .map((l) => ({ value: l.id, label: `${l.locationCode} (${l.levelType})` })),
-              ]}
-            />
-          </FormField>
-          <FormField id="b-type" label="Operational Type">
-            <Select
-              id="b-type"
-              value={bulkType}
-              onChange={(e) => setBulkType(e.target.value as LocationType)}
-              options={LOCATION_TYPE_OPTIONS}
-            />
-          </FormField>
-          <FormField id="b-prefix" label="Code Prefix" required>
-            <Input id="b-prefix" value={bulkPrefix} onChange={(e) => setBulkPrefix(e.target.value.toUpperCase())} />
-          </FormField>
-          <div className="grid-2">
-            <FormField id="b-start" label="Range Start">
-              <Input id="b-start" type="number" min={1} value={bulkStart} onChange={(e) => setBulkStart(e.target.value)} />
-            </FormField>
-            <FormField id="b-end" label="Range End">
-              <Input id="b-end" type="number" min={1} value={bulkEnd} onChange={(e) => setBulkEnd(e.target.value)} />
-            </FormField>
-          </div>
-          <Button variant="secondary" onClick={() => void handleBulkPreview()}>
-            Preview & Check Conflicts
-          </Button>
-
-          {bulkPreview ? (
+          {bulkMode === 'multi_tier' ? (
             <>
-              <Alert tone={bulkPreview.conflictCount > 0 ? 'warning' : 'info'}>
-                {bulkPreview.totalCount} codes generated · {bulkPreview.conflictCount} conflict(s)
-              </Alert>
-              <div style={{ maxHeight: 200, overflowY: 'auto', fontSize: 'var(--text-xs)' }}>
-                {bulkPreview.items.slice(0, 20).map((item) => (
-                  <div
-                    key={item.locationCode}
-                    style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--color-border)' }}
-                  >
-                    <code>{item.locationCode}</code>
-                    <StatusBadge tone={item.conflict ? 'warning' : 'success'}>
-                      {item.conflict ? 'Conflict' : 'Ready'}
-                    </StatusBadge>
-                  </div>
-                ))}
+              <div className="grid-2">
+                <FormField id="mt-as" label="Aisle Start">
+                  <Input id="mt-as" type="number" min={1} value={mtAisleStart} onChange={(e) => setMtAisleStart(e.target.value)} />
+                </FormField>
+                <FormField id="mt-ae" label="Aisle End">
+                  <Input id="mt-ae" type="number" min={1} value={mtAisleEnd} onChange={(e) => setMtAisleEnd(e.target.value)} />
+                </FormField>
               </div>
-              <Button variant="primary" onClick={() => void handleBulkCreate()}>
-                Confirm & Create Locations
+              <div className="grid-2">
+                <FormField id="mt-rc" label="Racks / Aisle">
+                  <Input id="mt-rc" type="number" min={1} value={mtRackCount} onChange={(e) => setMtRackCount(e.target.value)} />
+                </FormField>
+                <FormField id="mt-sc" label="Shelves / Rack">
+                  <Input id="mt-sc" type="number" min={1} value={mtShelfCount} onChange={(e) => setMtShelfCount(e.target.value)} />
+                </FormField>
+              </div>
+              <FormField id="mt-bc" label="Bins / Shelf">
+                <Input id="mt-bc" type="number" min={1} value={mtBinCount} onChange={(e) => setMtBinCount(e.target.value)} />
+              </FormField>
+              <Button
+                variant="secondary"
+                onClick={async () => {
+                  setBulkErr(null);
+                  try {
+                    const prev = await previewMultiTierLocations(warehouseId, {
+                      zoneId: bulkZoneId,
+                      separator: '-',
+                      padWidth: 2,
+                      aislePrefix: 'A',
+                      aisleStart: Number(mtAisleStart),
+                      aisleEnd: Number(mtAisleEnd),
+                      rackPrefix: 'R',
+                      rackCount: Number(mtRackCount),
+                      shelfPrefix: 'S',
+                      shelfCount: Number(mtShelfCount),
+                      binPrefix: 'B',
+                      binCount: Number(mtBinCount),
+                      locationType: bulkType,
+                    });
+                    setMtPreview(prev);
+                  } catch (err) {
+                    setBulkErr(err instanceof Error ? err.message : 'Multi-tier preview failed.');
+                  }
+                }}
+              >
+                Preview Multi-Tier Hierarchy
               </Button>
+              {mtPreview ? (
+                <>
+                  <Alert tone={mtPreview.conflictCount > 0 ? 'warning' : 'info'}>
+                    {mtPreview.aisleCount} aisles · {mtPreview.rackCount} racks · {mtPreview.shelfCount} shelves · {mtPreview.binCount} bins ({mtPreview.totalLocations} total) · {mtPreview.conflictCount} conflict(s)
+                  </Alert>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>
+                    Sample bins: {mtPreview.sampleCodes.join(', ')}
+                  </div>
+                  <Button
+                    variant="primary"
+                    onClick={async () => {
+                      setBulkErr(null);
+                      try {
+                        const res = await createMultiTierLocations(warehouseId, {
+                          zoneId: bulkZoneId,
+                          separator: '-',
+                          padWidth: 2,
+                          aislePrefix: 'A',
+                          aisleStart: Number(mtAisleStart),
+                          aisleEnd: Number(mtAisleEnd),
+                          rackPrefix: 'R',
+                          rackCount: Number(mtRackCount),
+                          shelfPrefix: 'S',
+                          shelfCount: Number(mtShelfCount),
+                          binPrefix: 'B',
+                          binCount: Number(mtBinCount),
+                          locationType: bulkType,
+                          skipConflicts: mtPreview.conflictCount > 0,
+                        });
+                        pushToast({
+                          title: 'Multi-tier locations created',
+                          description: `${res.createdCount} created, ${res.skippedCount} skipped.`,
+                          tone: 'success',
+                        });
+                        setBulkOpen(false);
+                        setMtPreview(null);
+                        await loadAll();
+                      } catch (err) {
+                        setBulkErr(err instanceof Error ? err.message : 'Multi-tier generation failed.');
+                      }
+                    }}
+                  >
+                    Confirm & Create Hierarchy
+                  </Button>
+                </>
+              ) : null}
             </>
-          ) : null}
+          ) : (
+            <>
+              <FormField id="b-level" label="Level Type" required>
+                <Select
+                  id="b-level"
+                  value={bulkLevel}
+                  onChange={(e) => setBulkLevel(e.target.value as LocationLevelType)}
+                  options={LEVEL_OPTIONS}
+                />
+              </FormField>
+              {(() => {
+                const bulkParentInfo = getPermittedParentInfo(bulkLevel);
+                const validBulkParents = filterValidParentLocations(parentPool, bulkZoneId, bulkLevel);
+                const missingBulkMsg = validBulkParents.length === 0 ? getMissingParentMessage(bulkLevel) : null;
+                return (
+                  <FormField
+                    id="b-parent"
+                    label={bulkParentInfo.allowsRoot ? 'Parent Location (Optional for Root)' : 'Parent Location'}
+                    required={!bulkParentInfo.allowsRoot}
+                  >
+                    <Select
+                      id="b-parent"
+                      required={!bulkParentInfo.allowsRoot}
+                      disabled={!bulkParentInfo.allowsRoot && validBulkParents.length === 0}
+                      value={bulkParentId}
+                      onChange={(e) => setBulkParentId(e.target.value)}
+                      options={[
+                        ...(bulkParentInfo.allowsRoot
+                          ? [{ value: '', label: 'None (Root / Flat)' }]
+                          : [{ value: '', label: validBulkParents.length > 0 ? 'Select parent...' : 'No valid parent available' }]),
+                        ...validBulkParents.map((l) => ({ value: l.id, label: `${l.locationCode} (${LEVEL_DISPLAY_NAME[l.levelType]})` })),
+                      ]}
+                    />
+                    {missingBulkMsg ? (
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-warning-text, #92400e)', marginTop: '4px' }}>
+                        {missingBulkMsg}
+                      </div>
+                    ) : null}
+                  </FormField>
+                );
+              })()}
+              <FormField id="b-type" label="Operational Type">
+                <Select
+                  id="b-type"
+                  value={bulkType}
+                  onChange={(e) => setBulkType(e.target.value as LocationType)}
+                  options={LOCATION_TYPE_OPTIONS}
+                />
+              </FormField>
+              <FormField id="b-prefix" label="Code Prefix" required>
+                <Input id="b-prefix" value={bulkPrefix} onChange={(e) => setBulkPrefix(e.target.value.toUpperCase())} />
+              </FormField>
+              <div className="grid-2">
+                <FormField id="b-start" label="Range Start">
+                  <Input id="b-start" type="number" min={1} value={bulkStart} onChange={(e) => setBulkStart(e.target.value)} />
+                </FormField>
+                <FormField id="b-end" label="Range End">
+                  <Input id="b-end" type="number" min={1} value={bulkEnd} onChange={(e) => setBulkEnd(e.target.value)} />
+                </FormField>
+              </div>
+              <Button variant="secondary" onClick={() => void handleBulkPreview()}>
+                Preview & Check Conflicts
+              </Button>
+
+              {bulkPreview ? (
+                <>
+                  <Alert tone={bulkPreview.conflictCount > 0 ? 'warning' : 'info'}>
+                    {bulkPreview.totalCount} codes generated · {bulkPreview.conflictCount} conflict(s)
+                  </Alert>
+                  <div style={{ maxHeight: 200, overflowY: 'auto', fontSize: 'var(--text-xs)' }}>
+                    {bulkPreview.items.slice(0, 20).map((item) => (
+                      <div
+                        key={item.locationCode}
+                        style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--color-border)' }}
+                      >
+                        <code>{item.locationCode}</code>
+                        <StatusBadge tone={item.conflict ? 'warning' : 'success'}>
+                          {item.conflict ? 'Conflict' : 'Ready'}
+                        </StatusBadge>
+                      </div>
+                    ))}
+                  </div>
+                  <Button variant="primary" onClick={() => void handleBulkCreate()}>
+                    Confirm & Create Locations
+                  </Button>
+                </>
+              ) : null}
+            </>
+          )}
         </div>
       </Drawer>
 

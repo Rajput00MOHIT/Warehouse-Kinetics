@@ -4,6 +4,7 @@ import { withTransaction, type DbPool, type SqlQueryable } from '../../db/connec
 import type { RequestPrincipal } from '../../middleware/auth.js';
 import { AppError } from '../../utils/errors.js';
 import { AuthRepository } from './auth.repository.js';
+import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from './mfa.js';
 import { hashPassword, verifyPassword } from './password.js';
 
 const SESSION_TTL_HOURS = 12;
@@ -35,6 +36,7 @@ export class AuthService {
   public async login(
     email: string,
     password: string,
+    totpCode?: string,
   ): Promise<{ session: AuthSessionData; rawToken: string }> {
     const pool = this.requirePool();
     const user = await this.repo.findUserByEmail(pool, email);
@@ -47,6 +49,29 @@ export class AuthService {
         code: 'AUTHENTICATION_REQUIRED',
         message: 'Invalid email or password.',
       });
+    }
+
+    try {
+      const mfaRes = await pool.query<{ mfa_enabled: boolean; mfa_totp_secret: string | null }>(
+        `SELECT mfa_enabled, mfa_totp_secret FROM users WHERE id = $1`,
+        [user.id],
+      );
+      const mfaRow = mfaRes.rows[0];
+      if (mfaRow?.mfa_enabled && mfaRow.mfa_totp_secret) {
+        if (!totpCode || !verifyTotpCode(mfaRow.mfa_totp_secret, totpCode)) {
+          throw new AppError({
+            statusCode: 401,
+            code: 'AUTHENTICATION_REQUIRED',
+            message: 'MFA TOTP verification code required or invalid.',
+          });
+        }
+      }
+    } catch (err) {
+      const pgCode = (err as { code?: string })?.code;
+      const msg = err instanceof Error ? err.message : '';
+      if (pgCode !== '42703' && !msg.includes('mfa_enabled')) {
+        throw err;
+      }
     }
 
     if (
@@ -89,6 +114,7 @@ export class AuthService {
       warehouseIds,
       clientIds,
       mustChangePassword: Boolean(user.must_change_password),
+      employeeId: user.employee_id ?? null,
       department: user.department ?? null,
     };
 
@@ -130,6 +156,7 @@ export class AuthService {
         warehouseIds,
         clientIds,
         mustChangePassword: Boolean(row.must_change_password),
+        employeeId: row.employee_id ?? null,
         department: row.department ?? null,
       } as RequestPrincipal,
       csrfToken: row.csrf_token,
@@ -398,11 +425,66 @@ export class AuthService {
           warehouseIds,
           clientIds,
           mustChangePassword: Boolean(user.must_change_password),
+          employeeId: user.employee_id ?? null,
           department: user.department ?? null,
         },
         csrfToken,
         expiresAt,
       },
     };
+  }
+
+  public async enrollMfa(userId: string): Promise<{ secret: string; otpauthUri: string }> {
+    const pool = this.requirePool();
+    const userRes = await pool.query<{ email: string }>(`SELECT email FROM users WHERE id = $1`, [userId]);
+    const user = userRes.rows[0];
+    if (!user) {
+      throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'User not found.' });
+    }
+    const secret = generateTotpSecret();
+    await pool.query(`UPDATE users SET mfa_totp_secret = $2, mfa_enabled = false, updated_at = NOW() WHERE id = $1`, [
+      userId,
+      secret,
+    ]);
+    return {
+      secret,
+      otpauthUri: buildOtpAuthUri({ issuer: 'WarehouseKinetics', accountEmail: user.email, secret }),
+    };
+  }
+
+  public async confirmMfaEnrollment(userId: string, totpCode: string): Promise<{ mfaEnabled: boolean }> {
+    const pool = this.requirePool();
+    const res = await pool.query<{ mfa_totp_secret: string | null }>(
+      `SELECT mfa_totp_secret FROM users WHERE id = $1`,
+      [userId],
+    );
+    const secret = res.rows[0]?.mfa_totp_secret;
+    if (!secret) {
+      throw new AppError({ statusCode: 400, code: 'VALIDATION_ERROR', message: 'MFA enrollment has not been initiated.' });
+    }
+    if (!verifyTotpCode(secret, totpCode)) {
+      throw new AppError({ statusCode: 401, code: 'AUTHENTICATION_REQUIRED', message: 'Invalid TOTP verification code.' });
+    }
+    await pool.query(`UPDATE users SET mfa_enabled = true, updated_at = NOW() WHERE id = $1`, [userId]);
+    return { mfaEnabled: true };
+  }
+
+  public async disableMfa(userId: string, totpCode: string): Promise<{ mfaEnabled: boolean }> {
+    const pool = this.requirePool();
+    const res = await pool.query<{ mfa_enabled: boolean; mfa_totp_secret: string | null }>(
+      `SELECT mfa_enabled, mfa_totp_secret FROM users WHERE id = $1`,
+      [userId],
+    );
+    const row = res.rows[0];
+    if (!row?.mfa_enabled || !row.mfa_totp_secret) {
+      return { mfaEnabled: false };
+    }
+    if (!verifyTotpCode(row.mfa_totp_secret, totpCode)) {
+      throw new AppError({ statusCode: 401, code: 'AUTHENTICATION_REQUIRED', message: 'Invalid TOTP verification code.' });
+    }
+    await pool.query(`UPDATE users SET mfa_enabled = false, mfa_totp_secret = NULL, updated_at = NOW() WHERE id = $1`, [
+      userId,
+    ]);
+    return { mfaEnabled: false };
   }
 }

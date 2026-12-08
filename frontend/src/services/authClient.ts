@@ -5,7 +5,9 @@ import {
 } from '@ops/contracts';
 import { apiFetch, setCsrfToken } from './apiClient.js';
 
-export async function loginWithCredentials(input: LoginRequest): Promise<AuthSessionData> {
+export async function loginWithCredentials(
+  input: LoginRequest & { totpCode?: string | undefined },
+): Promise<AuthSessionData> {
   const raw = await apiFetch<unknown>('/api/v1/auth/login', {
     method: 'POST',
     body: JSON.stringify(input),
@@ -13,6 +15,24 @@ export async function loginWithCredentials(input: LoginRequest): Promise<AuthSes
   const parsed = AuthSessionDataSchema.parse(raw);
   setCsrfToken(parsed.csrfToken);
   return parsed;
+}
+
+export function enrollMfa(): Promise<{ secret: string; otpauthUri: string }> {
+  return apiFetch('/api/v1/auth/mfa/enroll', { method: 'POST' });
+}
+
+export function verifyMfaEnrollment(totpCode: string): Promise<{ mfaEnabled: boolean }> {
+  return apiFetch('/api/v1/auth/mfa/verify-enroll', {
+    method: 'POST',
+    body: JSON.stringify({ totpCode }),
+  });
+}
+
+export function disableMfa(totpCode: string): Promise<{ mfaEnabled: boolean }> {
+  return apiFetch('/api/v1/auth/mfa/disable', {
+    method: 'POST',
+    body: JSON.stringify({ totpCode }),
+  });
 }
 
 export async function fetchCurrentSession(): Promise<AuthSessionData> {

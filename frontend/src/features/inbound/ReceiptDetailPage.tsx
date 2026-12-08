@@ -392,15 +392,24 @@ export function ReceiptDetailPage() {
     },
     {
       key: 'expected',
-      header: 'Expected',
+      header: 'Expected (UOM / Base)',
       numeric: true,
-      render: (l) => `${l.expectedQty} ${l.expectedUomCode}`,
+      render: (l) => `${l.expectedQty} ${l.expectedUomCode} (${l.expectedBaseQty} base)`,
     },
     {
       key: 'received',
-      header: 'Received Accepted (Base)',
+      header: 'Received / Remaining (Base)',
       numeric: true,
-      render: (l) => l.receivedAcceptedBaseQty,
+      render: (l) => {
+        const diff = Number((l.receivedAcceptedBaseQty - l.expectedBaseQty).toFixed(4));
+        const suffix =
+          diff === 0
+            ? 'Matched'
+            : diff > 0
+              ? `+${diff} over`
+              : `${Math.abs(diff)} remaining`;
+        return `${l.receivedAcceptedBaseQty} / ${l.expectedBaseQty} (${suffix})`;
+      },
     },
     {
       key: 'status',
@@ -713,6 +722,66 @@ export function ReceiptDetailPage() {
           <FormField id="wh04-f-7" label="Rejected Quantity">
             <Input type="number" step="0.0001" min="0" value={rejectedQty} onChange={(e) => setRejectedQty(e.target.value)} />
           </FormField>
+
+          {(() => {
+            const activeUom = selectedProductDetail?.uoms.find((u) => u.uomCode === lineUom);
+            const mult = activeUom?.baseQuantityMultiplier ?? 1;
+            const baseUom = selectedProductDetail?.baseUom ?? 'base';
+            const cNum = Number(countedQty) || 0;
+            const aNum = Number(acceptedQty) || 0;
+            const dNum = Number(damagedQty) || 0;
+            const rNum = Number(rejectedQty) || 0;
+            const splitSum = Number((aNum + dNum + rNum).toFixed(4));
+            const splitMismatch = Math.abs(splitSum - cNum) > 0.0001;
+            const countedBase = Number((cNum * mult).toFixed(4));
+            const acceptedBase = Number((aNum * mult).toFixed(4));
+            const matchedExpected =
+              !receipt.isBlindReceiving
+                ? (receipt.expectedLines ?? []).find(
+                    (il: InboundLine) =>
+                      (lineInboundLineId && il.id === lineInboundLineId) ||
+                      (!lineInboundLineId && il.productId === lineProductId),
+                  )
+                : undefined;
+            const projectedBase = matchedExpected
+              ? Number((matchedExpected.receivedAcceptedBaseQty + acceptedBase).toFixed(4))
+              : null;
+            const variance =
+              matchedExpected && projectedBase !== null
+                ? Number((projectedBase - matchedExpected.expectedBaseQty).toFixed(4))
+                : null;
+
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+                {splitMismatch ? (
+                  <Alert tone="danger" title="Quantity Split Mismatch">
+                    Accepted ({aNum}) + Damaged ({dNum}) + Rejected ({rNum}) = {splitSum}, which does not equal Counted ({cNum}).
+                  </Alert>
+                ) : null}
+                <Alert
+                  tone={variance !== null && variance > 0 ? 'warning' : 'info'}
+                  title="UOM Conversion & Reconciliation Proof"
+                >
+                  <div>
+                    Conversion: <strong>1 {lineUom} = {mult} {baseUom}</strong> · This count:{' '}
+                    <strong>{cNum} {lineUom} = {countedBase} {baseUom}</strong>
+                  </div>
+                  {matchedExpected && projectedBase !== null && variance !== null ? (
+                    <div style={{ marginTop: '4px' }}>
+                      Expected: <strong>{matchedExpected.expectedQty} {matchedExpected.expectedUomCode} ({matchedExpected.expectedBaseQty} {baseUom})</strong> ·
+                      Already accepted: <strong>{matchedExpected.receivedAcceptedBaseQty} {baseUom}</strong> ·
+                      Projected: <strong>{projectedBase} {baseUom}</strong>{' '}
+                      ({variance === 0
+                        ? 'Exact Match'
+                        : variance > 0
+                          ? `Overage +${variance} ${baseUom}`
+                          : `Remaining ${Math.abs(variance)} ${baseUom}`})
+                    </div>
+                  ) : null}
+                </Alert>
+              </div>
+            );
+          })()}
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 'var(--space-2)' }}>
             <strong>Lot / Serial / Expiry Tracking</strong>

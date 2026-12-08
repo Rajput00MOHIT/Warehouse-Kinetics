@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { IsoTimestampSchema, UuidSchema } from '../common/identifiers.js';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from '../common/pagination.js';
 import { createApiSuccessSchema } from '../common/responses.js';
-import { CodePattern } from './warehouse.contract.js';
+import { CodePattern, OptionalGlnSchema } from './warehouse.contract.js';
 import { ClientAllocationModeSchema } from './zone.contract.js';
 
 export const LocationLevelTypeSchema = z.enum([
@@ -143,6 +143,9 @@ export const LocationSchema = z.object({
   effectiveClientCode: z.string().nullable().optional(),
   status: LocationStatusSchema,
   blockReason: z.string().nullable(),
+  buildingCode: z.string().nullable().optional(),
+  floorCode: z.string().nullable().optional(),
+  gln: z.string().nullable().optional(),
   createdAt: IsoTimestampSchema,
   updatedAt: IsoTimestampSchema,
 });
@@ -168,6 +171,9 @@ export const CreateLocationSchema = z
     capacity: LocationCapacityInputSchema.optional(),
     clientAllocationOverride: ClientAllocationOverrideSchema.default('inherit'),
     overrideClientId: UuidSchema.nullable().optional(),
+    buildingCode: z.string().trim().toUpperCase().max(32).nullable().optional(),
+    floorCode: z.string().trim().toUpperCase().max(32).nullable().optional(),
+    gln: OptionalGlnSchema,
   })
   .superRefine((val, ctx) => {
     if (val.clientAllocationOverride === 'dedicated' && !val.overrideClientId) {
@@ -201,6 +207,9 @@ export const UpdateLocationSchema = z
     capacityChangeReason: z.string().trim().min(5).max(300).optional(),
     clientAllocationOverride: ClientAllocationOverrideSchema.optional(),
     overrideClientId: UuidSchema.nullable().optional(),
+    buildingCode: z.string().trim().toUpperCase().max(32).nullable().optional(),
+    floorCode: z.string().trim().toUpperCase().max(32).nullable().optional(),
+    gln: OptionalGlnSchema,
   })
   .superRefine((val, ctx) => {
     if (val.clientAllocationOverride === 'dedicated' && !val.overrideClientId) {
@@ -281,3 +290,40 @@ export const BulkLocationCreateResponseSchema = createApiSuccessSchema(
     locations: z.array(LocationSchema),
   }),
 );
+
+export const MultiTierLocationPreviewSchema = z.object({
+  zoneId: UuidSchema,
+  buildingCode: z.string().trim().toUpperCase().max(32).nullable().optional(),
+  floorCode: z.string().trim().toUpperCase().max(32).nullable().optional(),
+  separator: z.string().max(4).default('-'),
+  padWidth: z.coerce.number().int().min(1).max(4).default(2),
+  aislePrefix: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,8}$/).default('A'),
+  aisleStart: z.coerce.number().int().min(1).max(999),
+  aisleEnd: z.coerce.number().int().min(1).max(999),
+  rackPrefix: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,8}$/).default('R'),
+  rackCount: z.coerce.number().int().min(1).max(100),
+  shelfPrefix: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,8}$/).default('S'),
+  shelfCount: z.coerce.number().int().min(1).max(50),
+  binPrefix: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,8}$/).default('B'),
+  binCount: z.coerce.number().int().min(1).max(50),
+  locationType: LocationTypeSchema.default('storage'),
+  capacity: LocationCapacityInputSchema.optional(),
+});
+export type MultiTierLocationPreviewInput = z.infer<typeof MultiTierLocationPreviewSchema>;
+
+export const MultiTierLocationCreateSchema = MultiTierLocationPreviewSchema.extend({
+  skipConflicts: z.boolean().default(false),
+});
+export type MultiTierLocationCreateInput = z.infer<typeof MultiTierLocationCreateSchema>;
+
+export const MultiTierLocationPreviewResultSchema = z.object({
+  aisleCount: z.number().int().min(0),
+  rackCount: z.number().int().min(0),
+  shelfCount: z.number().int().min(0),
+  binCount: z.number().int().min(0),
+  totalLocations: z.number().int().min(0),
+  conflictCount: z.number().int().min(0),
+  sampleCodes: z.array(z.string()),
+  conflictingCodes: z.array(z.string()),
+});
+export type MultiTierLocationPreviewResult = z.infer<typeof MultiTierLocationPreviewResultSchema>;

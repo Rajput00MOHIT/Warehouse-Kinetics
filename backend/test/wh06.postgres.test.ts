@@ -45,7 +45,10 @@ describePg('WH-06 Live PostgreSQL Migration 0010, Atomic Posting & Recovery', ()
 
     const users = await pool.query<{ id: string; email: string }>(`SELECT id, email FROM users ORDER BY created_at ASC`);
     adminUserId = users.rows.find((u) => u.email === 'admin@ops.local')?.id ?? users.rows[0]!.id;
-    opUserId = users.rows.find((u) => u.email === 'receiver@ops.local')?.id ?? adminUserId;
+    opUserId =
+      users.rows.find((u) => u.email === 'receiver@ops.local')?.id ??
+      users.rows.find((u) => u.id !== adminUserId)?.id ??
+      adminUserId;
     const h = { 'x-actor-id': adminUserId, 'x-actor-role': 'warehouse_admin' };
 
     warehouseId = (
@@ -747,5 +750,32 @@ describePg('WH-06 Live PostgreSQL Migration 0010, Atomic Posting & Recovery', ()
       payload: { version: adjReq2.json().data.version },
     });
     expect(unblockedApp.statusCode).toBe(200);
+  });
+
+  it('returns global inventory availability reconciled against ledger', async () => {
+    const h = { 'x-actor-id': adminUserId, 'x-actor-role': 'warehouse_admin' };
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/v1/inventory/availability?warehouseId=${warehouseId}&productId=${productId}`,
+      headers: h,
+    });
+    expect(res.statusCode).toBe(200);
+    const items = res.json().data.items as Array<Record<string, unknown>>;
+    expect(items.length).toBeGreaterThanOrEqual(1);
+    const row = items[0]!;
+    expect(row.warehouseId).toBe(warehouseId);
+    expect(row.productId).toBe(productId);
+    expect(typeof row.onHandQtyBase).toBe('number');
+    expect(typeof row.availableQtyBase).toBe('number');
+    expect(typeof row.reservedQtyBase).toBe('number');
+    expect(typeof row.blockedQtyBase).toBe('number');
+    expect(typeof row.damagedQtyBase).toBe('number');
+    expect(typeof row.expiredQtyBase).toBe('number');
+    expect(typeof row.qcQtyBase).toBe('number');
+    expect(typeof row.pickedQtyBase).toBe('number');
+    expect(typeof row.stagedQtyBase).toBe('number');
+    expect(typeof row.ledgerOnHandQtyBase).toBe('number');
+    expect(row.ledgerVarianceBase).toBe(0);
+    expect(row.isLedgerReconciled).toBe(true);
   });
 });

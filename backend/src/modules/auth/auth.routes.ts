@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
 import {
   AcceptInviteRequestSchema,
   ChangePasswordRequestSchema,
@@ -88,11 +89,13 @@ export function registerAuthRoutes(
   const oidcService = new OidcVerificationService();
 
   app.post('/api/v1/auth/login', async (request, reply) => {
-    const body = LoginRequestSchema.parse(request.body);
+    const body = LoginRequestSchema.extend({
+      totpCode: z.string().trim().min(6).max(8).optional(),
+    }).parse(request.body);
     assertLoginNotLockedOut(request.ip, body.email);
     let loginResult: Awaited<ReturnType<AuthService['login']>>;
     try {
-      loginResult = await authService.login(body.email, body.password);
+      loginResult = await authService.login(body.email, body.password, body.totpCode);
     } catch (err) {
       if (err instanceof AppError && err.statusCode === 401) {
         recordFailedLogin(body.email);
@@ -205,6 +208,7 @@ export function registerAuthRoutes(
             warehouseIds: p.warehouseIds,
             clientIds: p.clientIds ?? [],
             mustChangePassword: Boolean(p.mustChangePassword),
+            employeeId: p.employeeId ?? null,
             department: p.department ?? null,
           },
           csrfToken: request.sessionCsrfToken ?? '',
@@ -307,4 +311,54 @@ export function registerAuthRoutes(
       },
     };
   });
+
+  app.post(
+    '/api/v1/auth/mfa/enroll',
+    { preHandler: requireAuthentication },
+    async (request) => {
+      const data = await authService.enrollMfa(request.principal!.userId);
+      return {
+        success: true,
+        data,
+        meta: {
+          requestId: request.id,
+          timestamp: new Date().toISOString(),
+        },
+      };
+    },
+  );
+
+  app.post(
+    '/api/v1/auth/mfa/verify-enroll',
+    { preHandler: requireAuthentication },
+    async (request) => {
+      const body = z.object({ totpCode: z.string().trim().min(6).max(8) }).parse(request.body);
+      const data = await authService.confirmMfaEnrollment(request.principal!.userId, body.totpCode);
+      return {
+        success: true,
+        data,
+        meta: {
+          requestId: request.id,
+          timestamp: new Date().toISOString(),
+        },
+      };
+    },
+  );
+
+  app.post(
+    '/api/v1/auth/mfa/disable',
+    { preHandler: requireAuthentication },
+    async (request) => {
+      const body = z.object({ totpCode: z.string().trim().min(6).max(8) }).parse(request.body);
+      const data = await authService.disableMfa(request.principal!.userId, body.totpCode);
+      return {
+        success: true,
+        data,
+        meta: {
+          requestId: request.id,
+          timestamp: new Date().toISOString(),
+        },
+      };
+    },
+  );
 }

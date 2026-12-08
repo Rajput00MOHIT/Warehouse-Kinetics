@@ -17,6 +17,10 @@ import type {
   ProductUomCode,
   EnvironmentType,
   HazardClass,
+  PackagingTemplate,
+  PackagingTemplateListQuery,
+  PackagingTemplateScope,
+  PackagingTemplateUomCode,
 } from '@ops/contracts';
 import type { SqlQueryable } from '../../db/connection.js';
 import type { RequestPrincipal } from '../../middleware/auth.js';
@@ -47,6 +51,7 @@ interface ProductRow {
   width_cm: string | number | null;
   height_cm: string | number | null;
   discontinuation_reason: string | null;
+  data_source?: 'manual' | 'csv_import' | 'scan_onboard' | 'internal_generated' | 'erp_api' | 'manufacturer';
   primary_barcode?: string | null;
   primary_image_url?: string | null;
   created_at: Date | string;
@@ -91,6 +96,9 @@ interface ProductBarcodeRow {
   barcode_value: string;
   barcode_type: BarcodeType;
   is_primary: boolean;
+  validation_status?: 'valid' | 'needs_review' | 'inactive';
+  validation_message?: string | null;
+  data_source?: 'manual' | 'csv_import' | 'scan_onboard' | 'internal_generated' | 'erp_api' | 'manufacturer';
   created_at: Date | string;
 }
 
@@ -146,6 +154,7 @@ function mapProduct(row: ProductRow): Product {
     widthCm: toNullableNum(row.width_cm),
     heightCm: toNullableNum(row.height_cm),
     discontinuationReason: row.discontinuation_reason,
+    ...(row.data_source !== undefined ? { dataSource: row.data_source } : {}),
     ...(row.primary_barcode !== undefined ? { primaryBarcode: row.primary_barcode } : {}),
     ...(row.primary_image_url !== undefined ? { primaryImageUrl: row.primary_image_url } : {}),
     createdAt: toIso(row.created_at),
@@ -196,6 +205,9 @@ function mapProductBarcode(row: ProductBarcodeRow): ProductBarcode {
     barcodeValue: row.barcode_value,
     barcodeType: row.barcode_type,
     isPrimary: row.is_primary,
+    ...(row.validation_status !== undefined ? { validationStatus: row.validation_status } : {}),
+    ...(row.validation_message !== undefined ? { validationMessage: row.validation_message } : {}),
+    ...(row.data_source !== undefined ? { dataSource: row.data_source } : {}),
     createdAt: toIso(row.created_at),
   };
 }
@@ -352,6 +364,26 @@ export class Wh03Repository {
       );
     }
 
+    if (query.warehouseId) {
+      params.push(query.warehouseId);
+      const whIdx = params.length;
+      conditions.push(
+        `(
+           p.client_id IN (
+             SELECT cwa.client_id
+             FROM client_warehouse_allocations cwa
+             WHERE cwa.is_active = true
+               AND cwa.warehouse_id = $${whIdx}
+           )
+           OR EXISTS (
+             SELECT 1
+             FROM inventory_balances ib
+             WHERE ib.product_id = p.id
+               AND ib.warehouse_id = $${whIdx}
+           )
+         )`,
+      );
+    }
     if (query.clientId) {
       params.push(query.clientId);
       conditions.push(`p.client_id = $${params.length}`);
@@ -756,25 +788,52 @@ export class Wh03Repository {
       barcodeValue: string;
       barcodeType: BarcodeType;
       isPrimary: boolean;
+      validationStatus?: 'valid' | 'needs_review' | 'inactive';
+      validationMessage?: string | null;
+      dataSource?: 'manual' | 'csv_import' | 'scan_onboard' | 'internal_generated' | 'erp_api' | 'manufacturer';
     },
   ): Promise<ProductBarcode> {
     try {
       const id = randomUUID();
-      const res = await db.query<ProductBarcodeRow>(
-        `INSERT INTO product_barcodes (
-           id, product_id, client_id, uom_code, barcode_value, barcode_type, is_primary
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7)
-         RETURNING *`,
-        [
-          id,
-          data.productId,
-          data.clientId,
-          data.uomCode,
-          data.barcodeValue,
-          data.barcodeType,
-          data.isPrimary,
-        ],
-      );
+      const hasExtendedCols =
+        data.validationStatus !== undefined ||
+        data.validationMessage !== undefined ||
+        data.dataSource !== undefined;
+      const res = hasExtendedCols
+        ? await db.query<ProductBarcodeRow>(
+            `INSERT INTO product_barcodes (
+               id, product_id, client_id, uom_code, barcode_value, barcode_type, is_primary,
+               validation_status, validation_message, data_source
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+             RETURNING *`,
+            [
+              id,
+              data.productId,
+              data.clientId,
+              data.uomCode,
+              data.barcodeValue,
+              data.barcodeType,
+              data.isPrimary,
+              data.validationStatus ?? 'valid',
+              data.validationMessage ?? null,
+              data.dataSource ?? 'manual',
+            ],
+          )
+        : await db.query<ProductBarcodeRow>(
+            `INSERT INTO product_barcodes (
+               id, product_id, client_id, uom_code, barcode_value, barcode_type, is_primary
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7)
+             RETURNING *`,
+            [
+              id,
+              data.productId,
+              data.clientId,
+              data.uomCode,
+              data.barcodeValue,
+              data.barcodeType,
+              data.isPrimary,
+            ],
+          );
       return mapProductBarcode(res.rows[0]!);
     } catch (err) {
       mapPgError(err);
@@ -794,17 +853,41 @@ export class Wh03Repository {
   public async updateProductBarcode(
     db: SqlQueryable,
     barcodeId: string,
-    data: { isPrimary: boolean; barcodeType: BarcodeType },
+    data: {
+      isPrimary: boolean;
+      barcodeType: BarcodeType;
+      validationStatus?: 'valid' | 'needs_review' | 'inactive';
+      validationMessage?: string | null;
+    },
   ): Promise<ProductBarcode> {
     try {
-      const res = await db.query<ProductBarcodeRow>(
-        `UPDATE product_barcodes
-         SET is_primary = $2,
-             barcode_type = $3
-         WHERE id = $1
-         RETURNING *`,
-        [barcodeId, data.isPrimary, data.barcodeType],
-      );
+      const hasExtendedCols =
+        data.validationStatus !== undefined || data.validationMessage !== undefined;
+      const res = hasExtendedCols
+        ? await db.query<ProductBarcodeRow>(
+            `UPDATE product_barcodes
+             SET is_primary = $2,
+                 barcode_type = $3,
+                 validation_status = COALESCE($4, validation_status),
+                 validation_message = CASE WHEN $4 IS NOT NULL THEN $5 ELSE validation_message END
+             WHERE id = $1
+             RETURNING *`,
+            [
+              barcodeId,
+              data.isPrimary,
+              data.barcodeType,
+              data.validationStatus ?? null,
+              data.validationMessage ?? null,
+            ],
+          )
+        : await db.query<ProductBarcodeRow>(
+            `UPDATE product_barcodes
+             SET is_primary = $2,
+                 barcode_type = $3
+             WHERE id = $1
+             RETURNING *`,
+            [barcodeId, data.isPrimary, data.barcodeType],
+          );
       return mapProductBarcode(res.rows[0]!);
     } catch (err) {
       mapPgError(err);
@@ -924,6 +1007,68 @@ export class Wh03Repository {
       [...clientIds, ...skuCodes],
     );
     return new Set(res.rows.map((r) => `${r.client_id}:${r.sku_code}`));
+  }
+
+  public async getExistingProductsForImport(
+    db: SqlQueryable,
+    clientIds: string[],
+    skuCodes: string[],
+  ): Promise<Map<string, ProductDetail>> {
+    if (clientIds.length === 0 || skuCodes.length === 0) return new Map();
+    const clientPlaceholders = clientIds.map((_, idx) => `$${idx + 1}`).join(', ');
+    const skuPlaceholders = skuCodes.map((_, idx) => `$${clientIds.length + idx + 1}`).join(', ');
+    const prodRes = await db.query<ProductRow>(
+      `SELECT p.*,
+              c.code AS client_code,
+              c.display_name AS client_name
+       FROM products p
+       JOIN clients c ON c.id = p.client_id
+       WHERE p.client_id IN (${clientPlaceholders})
+         AND p.sku_code IN (${skuPlaceholders})`,
+      [...clientIds, ...skuCodes],
+    );
+
+    const map = new Map<string, ProductDetail>();
+    if (prodRes.rows.length === 0) return map;
+
+    const productIds = prodRes.rows.map((r) => r.id);
+    const idPlaceholders = productIds.map((_, idx) => `$${idx + 1}`).join(', ');
+    const [uomsRes, barcodesRes] = await Promise.all([
+      db.query<ProductUomRow>(
+        `SELECT * FROM product_uoms WHERE product_id IN (${idPlaceholders})`,
+        productIds,
+      ),
+      db.query<ProductBarcodeRow>(
+        `SELECT * FROM product_barcodes WHERE product_id IN (${idPlaceholders})`,
+        productIds,
+      ),
+    ]);
+
+    const uomsByProduct = new Map<string, ProductUom[]>();
+    for (const row of uomsRes.rows) {
+      const list = uomsByProduct.get(row.product_id) ?? [];
+      list.push(mapProductUom(row));
+      uomsByProduct.set(row.product_id, list);
+    }
+
+    const barcodesByProduct = new Map<string, ProductBarcode[]>();
+    for (const row of barcodesRes.rows) {
+      const list = barcodesByProduct.get(row.product_id) ?? [];
+      list.push(mapProductBarcode(row));
+      barcodesByProduct.set(row.product_id, list);
+    }
+
+    for (const row of prodRes.rows) {
+      const mapped = mapProduct(row);
+      map.set(`${mapped.clientId}:${mapped.skuCode}`, {
+        ...mapped,
+        uoms: uomsByProduct.get(mapped.id) ?? [],
+        barcodes: barcodesByProduct.get(mapped.id) ?? [],
+        media: [],
+      });
+    }
+
+    return map;
   }
 
   public async findExistingBarcodes(
@@ -1175,5 +1320,246 @@ export class Wh03Repository {
       );
     }
     return this.listProductMedia(db, productId);
+  }
+
+  // --- Packaging Templates ---
+
+  public async listPackagingTemplates(
+    db: SqlQueryable,
+    query: PackagingTemplateListQuery,
+    principal: RequestPrincipal,
+  ): Promise<{ items: PackagingTemplate[]; totalItems: number }> {
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+
+    if (!principal.hasGlobalWarehouseAccess) {
+      if (principal.warehouseIds.length === 0) {
+        conditions.push(`pt.scope = 'global'`);
+      } else {
+        params.push(principal.warehouseIds);
+        conditions.push(
+          `(pt.scope = 'global' OR pt.client_id IN (
+             SELECT cwa.client_id
+             FROM client_warehouse_allocations cwa
+             WHERE cwa.is_active = true
+               AND cwa.warehouse_id = ANY($${params.length})
+           ))`,
+        );
+      }
+    }
+
+    if (query.scope) {
+      params.push(query.scope);
+      conditions.push(`pt.scope = $${params.length}`);
+    }
+    if (query.clientId) {
+      params.push(query.clientId);
+      conditions.push(`pt.client_id = $${params.length}`);
+    }
+    if (query.isActive !== undefined) {
+      params.push(query.isActive);
+      conditions.push(`pt.is_active = $${params.length}`);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const countRes = await db.query<{ count: string | number }>(
+      `SELECT COUNT(*) AS count FROM packaging_templates pt ${whereClause}`,
+      params,
+    );
+    const totalItems = Number(countRes.rows[0]?.count ?? 0);
+
+    const offset = (query.page - 1) * query.pageSize;
+    params.push(query.pageSize, offset);
+
+    const res = await db.query<{
+      id: string;
+      scope: PackagingTemplateScope;
+      client_id: string | null;
+      client_code: string | null;
+      client_name: string | null;
+      name: string;
+      description: string | null;
+      uom_code: PackagingTemplateUomCode;
+      base_quantity_multiplier: string | number;
+      weight_kg: string | number | null;
+      length_cm: string | number | null;
+      width_cm: string | number | null;
+      height_cm: string | number | null;
+      is_active: boolean;
+      created_by: string | null;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }>(
+      `SELECT pt.*, c.code AS client_code, c.display_name AS client_name
+       FROM packaging_templates pt
+       LEFT JOIN clients c ON c.id = pt.client_id
+       ${whereClause}
+       ORDER BY pt.scope ASC, pt.name ASC
+       LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params,
+    );
+
+    return {
+      items: res.rows.map((r) => ({
+        id: r.id,
+        scope: r.scope,
+        clientId: r.client_id,
+        clientCode: r.client_code,
+        clientName: r.client_name,
+        name: r.name,
+        description: r.description,
+        uomCode: r.uom_code,
+        baseQuantityMultiplier: Number(r.base_quantity_multiplier),
+        weightKg: toNullableNum(r.weight_kg),
+        lengthCm: toNullableNum(r.length_cm),
+        widthCm: toNullableNum(r.width_cm),
+        heightCm: toNullableNum(r.height_cm),
+        isActive: r.is_active,
+        createdBy: r.created_by,
+        createdAt: toIso(r.created_at),
+        updatedAt: toIso(r.updated_at),
+      })),
+      totalItems,
+    };
+  }
+
+  public async getPackagingTemplateById(
+    db: SqlQueryable,
+    templateId: string,
+  ): Promise<PackagingTemplate | null> {
+    const res = await db.query<{
+      id: string;
+      scope: PackagingTemplateScope;
+      client_id: string | null;
+      client_code: string | null;
+      client_name: string | null;
+      name: string;
+      description: string | null;
+      uom_code: PackagingTemplateUomCode;
+      base_quantity_multiplier: string | number;
+      weight_kg: string | number | null;
+      length_cm: string | number | null;
+      width_cm: string | number | null;
+      height_cm: string | number | null;
+      is_active: boolean;
+      created_by: string | null;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }>(
+      `SELECT pt.*, c.code AS client_code, c.display_name AS client_name
+       FROM packaging_templates pt
+       LEFT JOIN clients c ON c.id = pt.client_id
+       WHERE pt.id = $1`,
+      [templateId],
+    );
+    const r = res.rows[0];
+    if (!r) return null;
+    return {
+      id: r.id,
+      scope: r.scope,
+      clientId: r.client_id,
+      clientCode: r.client_code,
+      clientName: r.client_name,
+      name: r.name,
+      description: r.description,
+      uomCode: r.uom_code,
+      baseQuantityMultiplier: Number(r.base_quantity_multiplier),
+      weightKg: toNullableNum(r.weight_kg),
+      lengthCm: toNullableNum(r.length_cm),
+      widthCm: toNullableNum(r.width_cm),
+      heightCm: toNullableNum(r.height_cm),
+      isActive: r.is_active,
+      createdBy: r.created_by,
+      createdAt: toIso(r.created_at),
+      updatedAt: toIso(r.updated_at),
+    };
+  }
+
+  public async insertPackagingTemplate(
+    db: SqlQueryable,
+    data: {
+      scope: PackagingTemplateScope;
+      clientId: string | null;
+      name: string;
+      description: string | null;
+      uomCode: PackagingTemplateUomCode;
+      baseQuantityMultiplier: number;
+      weightKg: number | null;
+      lengthCm: number | null;
+      widthCm: number | null;
+      heightCm: number | null;
+      createdBy: string | null;
+    },
+  ): Promise<PackagingTemplate> {
+    try {
+      const id = randomUUID();
+      await db.query(
+        `INSERT INTO packaging_templates (
+           id, scope, client_id, name, description, uom_code,
+           base_quantity_multiplier, weight_kg, length_cm, width_cm, height_cm, created_by
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [
+          id,
+          data.scope,
+          data.clientId,
+          data.name,
+          data.description,
+          data.uomCode,
+          data.baseQuantityMultiplier,
+          data.weightKg,
+          data.lengthCm,
+          data.widthCm,
+          data.heightCm,
+          data.createdBy,
+        ],
+      );
+      return (await this.getPackagingTemplateById(db, id))!;
+    } catch (err) {
+      mapPgError(err);
+    }
+  }
+
+  public async updatePackagingTemplate(
+    db: SqlQueryable,
+    templateId: string,
+    data: {
+      name?: string | undefined;
+      description?: string | null | undefined;
+      uomCode?: PackagingTemplateUomCode | undefined;
+      baseQuantityMultiplier?: number | undefined;
+      weightKg?: number | null | undefined;
+      lengthCm?: number | null | undefined;
+      widthCm?: number | null | undefined;
+      heightCm?: number | null | undefined;
+      isActive?: boolean | undefined;
+    },
+  ): Promise<PackagingTemplate | null> {
+    const sets: string[] = ['updated_at = CURRENT_TIMESTAMP'];
+    const params: unknown[] = [templateId];
+    const add = (col: string, val: unknown) => {
+      params.push(val);
+      sets.push(`${col} = $${params.length}`);
+    };
+    if (data.name !== undefined) add('name', data.name);
+    if (data.description !== undefined) add('description', data.description);
+    if (data.uomCode !== undefined) add('uom_code', data.uomCode);
+    if (data.baseQuantityMultiplier !== undefined) add('base_quantity_multiplier', data.baseQuantityMultiplier);
+    if (data.weightKg !== undefined) add('weight_kg', data.weightKg);
+    if (data.lengthCm !== undefined) add('length_cm', data.lengthCm);
+    if (data.widthCm !== undefined) add('width_cm', data.widthCm);
+    if (data.heightCm !== undefined) add('height_cm', data.heightCm);
+    if (data.isActive !== undefined) add('is_active', data.isActive);
+
+    try {
+      await db.query(`UPDATE packaging_templates SET ${sets.join(', ')} WHERE id = $1`, params);
+      return this.getPackagingTemplateById(db, templateId);
+    } catch (err) {
+      mapPgError(err);
+    }
+  }
+
+  public async deletePackagingTemplate(db: SqlQueryable, templateId: string): Promise<boolean> {
+    const res = await db.query(`DELETE FROM packaging_templates WHERE id = $1`, [templateId]);
+    return (res.rowCount ?? 0) > 0;
   }
 }

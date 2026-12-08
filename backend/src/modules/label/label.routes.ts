@@ -192,6 +192,16 @@ export function registerLabelRoutes(app: FastifyInstance, pool: DbPool | null): 
     },
   );
 
+  app.post(
+    '/api/v1/labels/printers/:printerId/test-print',
+    { preHandler: requireRole(LABEL_EXECUTE_ROLES) },
+    async (request, reply) => {
+      const { printerId } = request.params as { printerId: string };
+      const data = await printerService.testPrint(request.principal!, UuidSchema.parse(printerId));
+      return reply.status(201).send({ success: true, data, meta: buildMeta(request) });
+    },
+  );
+
   app.get(
     '/api/v1/labels/jobs',
     { preHandler: requireRole(LABEL_READ_ROLES) },

@@ -1,0 +1,441 @@
+/* ==========================================================================
+   Warehouse Kinetics — Hand-Crafted Polished UI Stylesheet
+   Pure CSS (no external CSS library). Refines alignment, unified comboboxes,
+   tables, cards, filter bars, empty states, icons, navigation, and media.
+   ========================================================================== */
+
+:root {
+  --wk-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --wk-shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --wk-shadow-md: 0 8px 24px rgba(15, 23, 42, 0.1), 0 2px 6px rgba(15, 23, 42, 0.05);
+  --wk-radius-lg: 12px;
+  --wk-radius-md: 8px;
+  --wk-border-subtle: #e2e8f0;
+  --wk-surface-tint: #f8fafc;
+}
+
+/* 1. Shell & Navigation Polish */
+.app-topbar {
+  background-color: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--wk-border-subtle);
+  box-shadow: var(--wk-shadow-xs);
+}
+
+.app-sidebar {
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  border-right: 1px solid var(--wk-border-subtle);
+}
+
+.app-nav-link {
+  border-radius: var(--wk-radius-md);
+  transition: background-color 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.app-nav-link--active {
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+/* 2. Cards & Panels */
+.ops-card {
+  border-radius: var(--wk-radius-lg);
+  border: 1px solid var(--wk-border-subtle);
+  box-shadow: var(--wk-shadow-sm);
+  background-color: #ffffff;
+}
+
+.ops-card-header {
+  border-bottom: 1px solid #f1f5f9;
+  padding: 14px 18px;
+}
+
+.ops-card-body {
+  padding: 16px 18px;
+}
+
+/* 3. Unified Filter Bar & Form Controls */
+.wk-section-spacer {
+  margin-top: 16px;
+  margin-bottom: 16px;
+}
+
+.ops-filter-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+  align-items: end;
+}
+
+.ops-filter-bar__wide {
+  grid-column: span 1;
+}
+
+@media (min-width: 1100px) {
+  .ops-filter-bar__wide {
+    grid-column: span 2;
+  }
+}
+
+.ops-filter-bar .ops-field {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ops-filter-bar .ops-field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  letter-spacing: 0.01em;
+}
+
+.ops-input,
+.ops-select {
+  height: 38px;
+  border-radius: var(--wk-radius-md);
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.ops-input:focus,
+.ops-select:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+/* 4. Unified Single-Control Searchable Combobox */
+.wk-combobox {
+  position: relative;
+  width: 100%;
+}
+
+.wk-combobox__control {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.wk-combobox__lead-icon {
+  position: absolute;
+  left: 11px;
+  color: #64748b;
+  pointer-events: none;
+}
+
+.wk-combobox__input {
+  width: 100%;
+  padding-left: 34px;
+  padding-right: 54px;
+  text-overflow: ellipsis;
+}
+
+.wk-combobox__clear,
+.wk-combobox__toggle {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: transparent;
+  color: #64748b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.wk-combobox__clear {
+  right: 28px;
+}
+
+.wk-combobox__toggle {
+  right: 6px;
+}
+
+.wk-combobox__clear:hover,
+.wk-combobox__toggle:hover {
+  background-color: #f1f5f9;
+  color: #0f172a;
+}
+
+.wk-combobox__menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 60;
+  background-color: #ffffff;
+  border: 1px solid var(--wk-border-subtle);
+  border-radius: var(--wk-radius-lg);
+  box-shadow: var(--wk-shadow-md);
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wk-combobox__option {
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: #0f172a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.wk-combobox__option:hover {
+  background-color: #f1f5f9;
+}
+
+.wk-combobox__option--selected {
+  background-color: #eff6ff;
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.wk-combobox__option-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wk-combobox__check {
+  flex-shrink: 0;
+  color: var(--color-primary);
+}
+
+.wk-combobox__empty {
+  padding: 12px;
+  font-size: 12.5px;
+  color: #64748b;
+  text-align: center;
+}
+
+.wk-combobox__empty--error {
+  color: var(--color-danger);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wk-combobox__footer {
+  border-top: 1px solid #f1f5f9;
+  margin-top: 4px;
+  padding: 6px 8px 2px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+/* 5. Polished Data Tables & Cell Icon Alignment */
+.ops-table-wrapper {
+  border-radius: var(--wk-radius-lg);
+  border: 1px solid var(--wk-border-subtle);
+  box-shadow: var(--wk-shadow-sm);
+  background-color: #ffffff;
+  overflow: hidden;
+}
+
+.ops-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.ops-table thead th {
+  background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+  color: #475569;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--wk-border-subtle);
+  white-space: nowrap;
+}
+
+.ops-table tbody td {
+  padding: 13px 16px;
+  border-bottom: 1px solid #f1f5f9;
+  font-size: 13.5px;
+  color: #0f172a;
+  vertical-align: middle;
+}
+
+.ops-table tbody td svg {
+  vertical-align: middle;
+  margin-right: 6px;
+  flex-shrink: 0;
+}
+
+.ops-table tbody tr {
+  transition: background-color 120ms ease;
+}
+
+.ops-table tbody tr:hover {
+  background-color: #f8fafc;
+}
+
+.ops-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* 6. Buttons & Icon Spacing Fix */
+.ops-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--wk-radius-md);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  transition: transform 120ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+
+.ops-btn > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ops-btn--primary {
+  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.25);
+}
+
+.ops-btn--primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.24);
+}
+
+.ops-btn--secondary {
+  border-color: #cbd5e1;
+  box-shadow: var(--wk-shadow-xs);
+}
+
+.ops-badge {
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 11.5px;
+  padding: 3px 10px;
+}
+
+/* 7. Polished Empty / Loading / Error State Boxes (global .ops-state-box) */
+.ops-state-box {
+  border-radius: var(--wk-radius-lg);
+  border: 1px dashed #cbd5e1;
+  background: radial-gradient(circle at top, #f8fafc 0%, #ffffff 72%);
+  padding: 48px 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  box-shadow: var(--wk-shadow-xs);
+}
+
+.ops-state-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  border-radius: 999px;
+  background-color: #eef2ff;
+  color: var(--color-primary);
+}
+
+.ops-state-title {
+  margin: 4px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.ops-state-desc {
+  margin: 0;
+  max-width: 460px;
+  font-size: 13.5px;
+  color: #64748b;
+  line-height: 1.5;
+}
+
+/* 8. Asset & Media Uploader Gallery */
+.wk-asset-dropzone {
+  border: 1.5px dashed #cbd5e1;
+  border-radius: var(--wk-radius-lg);
+  background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
+  padding: 20px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.wk-asset-dropzone:hover {
+  border-color: var(--color-primary);
+  background: #eff6ff;
+}
+
+.wk-asset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.wk-asset-thumb {
+  position: relative;
+  border-radius: var(--wk-radius-md);
+  border: 1px solid var(--wk-border-subtle);
+  overflow: hidden;
+  background-color: #f8fafc;
+  box-shadow: var(--wk-shadow-xs);
+}
+
+.wk-asset-thumb img {
+  width: 100%;
+  height: 84px;
+  object-fit: cover;
+  display: block;
+}
+
+.wk-asset-thumb__meta {
+  padding: 4px 6px;
+  font-size: 11px;
+  color: #475569;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wk-asset-thumb__remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(15, 23, 42, 0.72);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}

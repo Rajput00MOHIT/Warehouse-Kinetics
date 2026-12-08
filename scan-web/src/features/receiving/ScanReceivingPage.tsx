@@ -16,6 +16,7 @@ import {
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
 import { ScanInputBar, type ScanFeedback } from '../../components/ScanInputBar.js';
+import { UnknownBarcodeOnboardCard } from '../../components/UnknownBarcodeOnboardCard.js';
 import { ScanShell } from '../../layouts/ScanShell.js';
 import {
   getReceiptDetail,
@@ -35,6 +36,7 @@ export function ScanReceivingPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [matchedProduct, setMatchedProduct] = useState<BarcodeLookupMatch | null>(null);
+  const [unknownBarcode, setUnknownBarcode] = useState<string | null>(null);
   const [acceptedQty, setAcceptedQty] = useState('1');
   const [damagedQty, setDamagedQty] = useState('0');
   const [batchNumber, setBatchNumber] = useState('');
@@ -64,6 +66,7 @@ export function ScanReceivingPage() {
     setLoading(true);
     setError(null);
     setMatchedProduct(null);
+    setUnknownBarcode(null);
     setScanFeedback(null);
     try {
       const detail = await getReceiptDetail(receiptId);
@@ -86,9 +89,11 @@ export function ScanReceivingPage() {
       const match = result.matches[0];
       if (result.resolution === 'not_found' || !match) {
         setMatchedProduct(null);
-        setScanFeedback({ tone: 'danger', message: `Barcode "${barcode}" not found for this client.` });
+        setUnknownBarcode(barcode.trim());
+        setScanFeedback({ tone: 'info', message: `Barcode "${barcode}" not found — complete onboarding below.` });
         return;
       }
+      setUnknownBarcode(null);
       if (result.resolution === 'ambiguous') {
         setMatchedProduct(null);
         setScanFeedback({
@@ -269,6 +274,24 @@ export function ScanReceivingPage() {
             onScan={handleBarcodeScan}
           />
 
+          {unknownBarcode && selected ? (
+            <UnknownBarcodeOnboardCard
+              scannedBarcode={unknownBarcode}
+              lockedClientId={selected.clientId}
+              onCancel={() => setUnknownBarcode(null)}
+              onOnboarded={(match) => {
+                setUnknownBarcode(null);
+                setMatchedProduct(match);
+                setAcceptedQty('1');
+                setDamagedQty('0');
+                setScanFeedback({
+                  tone: 'success',
+                  message: `Onboarded & matched ${match.skuCode} — ${match.productName} (${match.uomCode})`,
+                });
+              }}
+            />
+          ) : null}
+
           {matchedProduct ? (
             <div className="scan-task-card">
               <div className="scan-kv-row">
@@ -277,6 +300,11 @@ export function ScanReceivingPage() {
               </div>
               <div style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>
                 {matchedProduct.productName}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', margin: '6px 0', fontSize: 'var(--text-xs)' }}>
+                <StatusBadge tone="neutral">{matchedProduct.clientCode}</StatusBadge>
+                <StatusBadge tone="info">{matchedProduct.barcodeType}</StatusBadge>
+                <StatusBadge tone="neutral">{`1 ${matchedProduct.uomCode} = ${matchedProduct.baseQuantityMultiplier} ${matchedProduct.baseUom}`}</StatusBadge>
               </div>
 
               <FormField id="rcv-accepted-qty" label={`Accepted Qty (${matchedProduct.uomCode})`} required>

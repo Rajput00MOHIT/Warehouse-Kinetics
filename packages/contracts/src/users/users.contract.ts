@@ -13,6 +13,7 @@ export const EmployeeRecordSchema = z.object({
   id: UuidSchema,
   email: z.string().email(),
   fullName: z.string(),
+  employeeId: z.string().nullable(),
   department: z.string().nullable(),
   isActive: z.boolean(),
   hasGlobalWarehouseAccess: z.boolean(),
@@ -41,6 +42,7 @@ export type ListEmployeesQuery = z.infer<typeof ListEmployeesQuerySchema>;
 export const CreateEmployeeSchema = z.object({
   email: z.string().trim().email(),
   fullName: z.string().trim().min(2).max(120),
+  employeeId: z.string().trim().max(64).nullable().optional(),
   department: z.string().trim().max(80).nullable().optional(),
   roles: z.array(InternalRoleSchema).min(1),
   hasGlobalWarehouseAccess: z.boolean().default(false),
@@ -53,6 +55,7 @@ export type CreateEmployee = z.infer<typeof CreateEmployeeSchema>;
 
 export const UpdateEmployeeSchema = z.object({
   fullName: z.string().trim().min(2).max(120).optional(),
+  employeeId: z.string().trim().max(64).nullable().optional(),
   department: z.string().trim().max(80).nullable().optional(),
   roles: z.array(InternalRoleSchema).min(1).optional(),
   hasGlobalWarehouseAccess: z.boolean().optional(),

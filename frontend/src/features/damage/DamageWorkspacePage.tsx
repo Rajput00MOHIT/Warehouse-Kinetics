@@ -50,6 +50,7 @@ import {
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
 import { ClientLookup, ProductLookup, WarehouseLookup } from '../../components/EntityLookups.js';
+import { DamageEmptyIllustration } from '../../assets/AssetLibrary.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import {
   addDamageEvidence,
@@ -865,11 +866,11 @@ export function DamageWorkspacePage() {
         onChange={(tabId) => setActiveTab(tabId as 'incidents' | 'quarantine')}
       />
 
-      <div style={{ marginTop: '16px', marginBottom: '16px' }}>
+      <div className="wk-section-spacer">
         <Card>
           <CardBody>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'flex-end' }}>
-            <div style={{ flex: '1 1 200px', minWidth: '180px' }}>
+          <div className="ops-filter-bar">
+            <div>
               <FormField id="dmg-filter-wh" label="Warehouse Scope">
                 <WarehouseLookup
                   id="dmg-wh-lookup"
@@ -883,7 +884,7 @@ export function DamageWorkspacePage() {
               </FormField>
             </div>
 
-            <div style={{ flex: '1 1 180px', minWidth: '160px' }}>
+            <div>
               <FormField id="dmg-filter-status" label="Status">
                 <Select
                   id="dmg-status-select"
@@ -906,7 +907,7 @@ export function DamageWorkspacePage() {
               </FormField>
             </div>
 
-            <div style={{ flex: '1 1 180px', minWidth: '160px' }}>
+            <div>
               <FormField id="dmg-filter-cat" label="Category">
                 <Select
                   id="dmg-cat-select"
@@ -920,7 +921,7 @@ export function DamageWorkspacePage() {
               </FormField>
             </div>
 
-            <div style={{ flex: '1 1 180px', minWidth: '160px' }}>
+            <div>
               <FormField id="dmg-filter-sev" label="Severity">
                 <Select
                   id="dmg-sev-select"
@@ -934,7 +935,7 @@ export function DamageWorkspacePage() {
               </FormField>
             </div>
 
-            <div style={{ flex: '2 1 220px', minWidth: '200px' }}>
+            <div className="ops-filter-bar__wide">
               <FormField id="dmg-filter-search" label="Search">
                 <Input
                   id="dmg-search-input"
@@ -959,6 +960,7 @@ export function DamageWorkspacePage() {
         incidents.length === 0 ? (
           canReport ? (
             <EmptyState
+              icon={<DamageEmptyIllustration />}
               title="No damage incidents found"
               description="There are currently no recorded damage incidents matching your filters."
               actionLabel="Report New Damage"
@@ -966,6 +968,7 @@ export function DamageWorkspacePage() {
             />
           ) : (
             <EmptyState
+              icon={<DamageEmptyIllustration />}
               title="No damage incidents found"
               description="There are currently no recorded damage incidents matching your filters."
             />

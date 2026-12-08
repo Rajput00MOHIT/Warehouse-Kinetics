@@ -23,6 +23,7 @@ import {
   StatusBadge,
   Switch,
   TableToolbar,
+  Textarea,
   useToast,
   type ColumnDef,
   type StatusTone,
@@ -41,6 +42,41 @@ const STATUS_TONE: Record<WarehouseStatus, StatusTone> = {
   maintenance: 'warning',
   inactive: 'danger',
 };
+
+function localDateTimeToUtcIso(dateStr: string, timeStr: string, timeZone: string): string {
+  const [y, m, d] = dateStr.split('-').map((v) => parseInt(v, 10));
+  const [hh, mm] = timeStr.split(':').map((v) => parseInt(v, 10));
+  const targetUtcMs = Date.UTC(y!, m! - 1, d!, hh!, mm!, 0, 0);
+  const getWallMs = (ms: number) => {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(new Date(ms));
+    const map: Record<string, string> = {};
+    for (const p of parts) {
+      if (p.type !== 'literal') map[p.type] = p.value;
+    }
+    const h = parseInt(map.hour ?? '0', 10);
+    return Date.UTC(
+      parseInt(map.year ?? '1970', 10),
+      parseInt(map.month ?? '1', 10) - 1,
+      parseInt(map.day ?? '1', 10),
+      h === 24 ? 0 : h,
+      parseInt(map.minute ?? '0', 10),
+      parseInt(map.second ?? '0', 10),
+      0,
+    );
+  };
+  let candidate = targetUtcMs - (getWallMs(targetUtcMs) - targetUtcMs);
+  candidate += targetUtcMs - getWallMs(candidate);
+  return new Date(candidate).toISOString();
+}
 
 const WAREHOUSE_TYPE_OPTIONS: { value: WarehouseType; label: string }[] = [
   { value: '3pl_multi_client', label: '3PL Multi-Client' },
@@ -93,20 +129,32 @@ export function WarehousesListPage() {
     'fri',
     'sat',
   ]);
-  const [shiftStart, setShiftStart] = useState('09:00');
-  const [shiftEnd, setShiftEnd] = useState('18:00');
+  const [shifts, setShifts] = useState<Array<{ name: string; startTime: string; endTime: string }>>([
+    { name: '', startTime: '09:00', endTime: '18:00' },
+  ]);
   const [addressLine1, setAddressLine1] = useState('');
   const [city, setCity] = useState('');
   const [stateName, setStateName] = useState('');
   const [postalCode, setPostalCode] = useState('');
   const [dockCount, setDockCount] = useState('4');
+  const [gln, setGln] = useState('');
+  const [description, setDescription] = useState('');
   const [activateImmediately, setActivateImmediately] = useState(true);
 
-  // Status Confirmation
+  // Status Confirmation (Activate / Deactivate)
   const [statusTarget, setStatusTarget] = useState<{
     warehouse: Warehouse;
     nextStatus: WarehouseStatus;
   } | null>(null);
+
+  // Maintenance Drawer State
+  const [maintenanceTarget, setMaintenanceTarget] = useState<Warehouse | null>(null);
+  const [maintenanceReason, setMaintenanceReason] = useState('');
+  const [maintenanceMode, setMaintenanceMode] = useState<'scheduled' | 'indefinite'>('scheduled');
+  const [maintenanceEndDate, setMaintenanceEndDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [maintenanceEndTime, setMaintenanceEndTime] = useState('18:00');
+  const [maintenanceError, setMaintenanceError] = useState<string | null>(null);
+  const [maintenanceSubmitting, setMaintenanceSubmitting] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -144,13 +192,19 @@ export function WarehousesListPage() {
         warehouseType,
         timezone,
         workingDays: workingDays as ('mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun')[],
-        shifts: [{ name: 'Primary Shift', startTime: shiftStart, endTime: shiftEnd }],
+        shifts: shifts.map((s) => ({
+          name: s.name.trim(),
+          startTime: s.startTime.trim(),
+          endTime: s.endTime.trim(),
+        })),
         addressLine1,
         city,
         state: stateName,
         postalCode,
         country: 'IN',
         dockCount: Number(dockCount) || 0,
+        ...(gln.trim() ? { gln: gln.trim() } : {}),
+        ...(description.trim() ? { description: description.trim() } : {}),
         activateImmediately,
       });
       pushToast({ title: 'Warehouse created', description: `${code.toUpperCase()} is ready.`, tone: 'success' });
@@ -161,11 +215,74 @@ export function WarehousesListPage() {
       setCity('');
       setStateName('');
       setPostalCode('');
+      setGln('');
+      setDescription('');
+      setShifts([{ name: '', startTime: '09:00', endTime: '18:00' }]);
       await load();
     } catch (err: unknown) {
       setFormError(err instanceof Error ? err.message : 'Failed to create warehouse.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const openMaintenanceDrawer = (warehouse: Warehouse) => {
+    setMaintenanceTarget(warehouse);
+    setMaintenanceReason(warehouse.maintenanceReason ?? '');
+    setMaintenanceMode('scheduled');
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    setMaintenanceEndDate(tomorrow);
+    setMaintenanceEndTime('18:00');
+    setMaintenanceError(null);
+  };
+
+  const handleSubmitMaintenance = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!maintenanceTarget) return;
+    const reason = maintenanceReason.trim();
+    if (reason.length < 5) {
+      setMaintenanceError('Please provide a maintenance reason (at least 5 characters).');
+      return;
+    }
+
+    let maintenanceUntil: string | null = null;
+    if (maintenanceMode === 'scheduled') {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(maintenanceEndDate) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(maintenanceEndTime)) {
+        setMaintenanceError('Please enter a valid end date and 24-hour time (HH:MM).');
+        return;
+      }
+      maintenanceUntil = localDateTimeToUtcIso(
+        maintenanceEndDate,
+        maintenanceEndTime,
+        maintenanceTarget.timezone || 'UTC',
+      );
+      if (new Date(maintenanceUntil).getTime() <= Date.now()) {
+        setMaintenanceError('Maintenance end date & time must be in the future.');
+        return;
+      }
+    }
+
+    setMaintenanceSubmitting(true);
+    setMaintenanceError(null);
+    try {
+      await changeWarehouseStatus(maintenanceTarget.id, {
+        status: 'maintenance',
+        reason,
+        maintenanceUntil,
+      });
+      pushToast({
+        title: 'Maintenance enabled',
+        description: maintenanceUntil
+          ? `${maintenanceTarget.code} set to maintenance until ${maintenanceEndDate} ${maintenanceEndTime}.`
+          : `${maintenanceTarget.code} set to maintenance until manually resumed.`,
+        tone: 'success',
+      });
+      setMaintenanceTarget(null);
+      await load();
+    } catch (err: unknown) {
+      setMaintenanceError(err instanceof Error ? err.message : 'Failed to set maintenance.');
+    } finally {
+      setMaintenanceSubmitting(false);
     }
   };
 
@@ -235,43 +352,72 @@ export function WarehousesListPage() {
     {
       key: 'status',
       header: 'Status',
-      render: (row) => <StatusBadge tone={STATUS_TONE[row.status]}>{row.status}</StatusBadge>,
+      render: (row) => (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+          <StatusBadge tone={STATUS_TONE[row.status]}>{row.status}</StatusBadge>
+          {row.status === 'maintenance' && row.maintenanceUntil && (
+            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
+              Until{' '}
+              {new Date(row.maintenanceUntil).toLocaleString([], {
+                timeZone: row.timezone || 'UTC',
+                month: 'short',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false,
+              })}
+            </span>
+          )}
+        </div>
+      ),
     },
     ...(canChangeStatus
       ? [
         {
           key: 'actions',
           header: '',
-          render: (row: Warehouse) => (
-            <DropdownMenu
-              trigger={
-                <IconButton label={`Actions for ${row.code}`} size="sm">
-                  <MoreHorizontal size={16} />
-                </IconButton>
-              }
-              items={[
-                {
-                  id: 'maintenance',
-                  label: 'Set Maintenance',
-                  disabled: row.status === 'maintenance',
-                  onSelect: () => setStatusTarget({ warehouse: row, nextStatus: 'maintenance' }),
-                },
-                {
-                  id: 'activate',
-                  label: 'Activate',
-                  disabled: row.status === 'active',
-                  onSelect: () => setStatusTarget({ warehouse: row, nextStatus: 'active' }),
-                },
-                {
-                  id: 'deactivate',
-                  label: 'Deactivate',
-                  destructive: true,
-                  disabled: row.status === 'inactive',
-                  onSelect: () => setStatusTarget({ warehouse: row, nextStatus: 'inactive' }),
-                },
-              ]}
-            />
-          ),
+          render: (row: Warehouse) => {
+            const actionItems = [
+              ...(row.status !== 'maintenance'
+                ? [
+                    {
+                      id: 'maintenance',
+                      label: 'Set Maintenance',
+                      onSelect: () => openMaintenanceDrawer(row),
+                    },
+                  ]
+                : []),
+              ...(row.status !== 'active'
+                ? [
+                    {
+                      id: 'activate',
+                      label: 'Activate',
+                      onSelect: () => setStatusTarget({ warehouse: row, nextStatus: 'active' }),
+                    },
+                  ]
+                : []),
+              ...(row.status !== 'inactive'
+                ? [
+                    {
+                      id: 'deactivate',
+                      label: 'Deactivate',
+                      destructive: true,
+                      onSelect: () => setStatusTarget({ warehouse: row, nextStatus: 'inactive' }),
+                    },
+                  ]
+                : []),
+            ];
+            return (
+              <DropdownMenu
+                trigger={
+                  <IconButton label={`Actions for ${row.code}`} size="sm">
+                    <MoreHorizontal size={16} />
+                  </IconButton>
+                }
+                items={actionItems}
+              />
+            );
+          },
         },
       ]
       : []),
@@ -423,21 +569,95 @@ export function WarehousesListPage() {
             </div>
           </div>
 
-          <div className="grid-2">
-            <FormField id="wh-shift-start" label="Shift Start (24h)">
-              <Input
-                id="wh-shift-start"
-                value={shiftStart}
-                onChange={(e) => setShiftStart(e.target.value)}
-              />
-            </FormField>
-            <FormField id="wh-shift-end" label="Shift End (24h)">
-              <Input
-                id="wh-shift-end"
-                value={shiftEnd}
-                onChange={(e) => setShiftEnd(e.target.value)}
-              />
-            </FormField>
+          <div className="field-group">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <label className="field-label">Configured Shifts (24h) *</label>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() =>
+                  setShifts((prev) => [...prev, { name: '', startTime: '14:00', endTime: '22:00' }])
+                }
+              >
+                + Add Shift
+              </Button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+              {shifts.map((shift, idx) => {
+                const isTimeFmt = (v: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+                const validTimes = isTimeFmt(shift.startTime) && isTimeFmt(shift.endTime) && shift.startTime !== shift.endTime;
+                const isOvernight = validTimes && shift.endTime < shift.startTime;
+                return (
+                  <div
+                    key={idx}
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: '1.4fr 1fr 1fr auto',
+                      gap: 'var(--space-2)',
+                      alignItems: 'end',
+                    }}
+                  >
+                    <FormField id={`wh-shift-name-${idx}`} label={idx === 0 ? 'Shift Name' : ''} required>
+                      <Input
+                        id={`wh-shift-name-${idx}`}
+                        required
+                        placeholder="e.g. Morning, Evening, Night, General Shift"
+                        value={shift.name}
+                        onChange={(e) =>
+                          setShifts((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, name: e.target.value } : item)),
+                          )
+                        }
+                      />
+                    </FormField>
+                    <FormField id={`wh-shift-start-${idx}`} label={idx === 0 ? 'Start (24h)' : ''} required>
+                      <Input
+                        id={`wh-shift-start-${idx}`}
+                        required
+                        placeholder="09:00"
+                        pattern="^([01]\d|2[0-3]):[0-5]\d$"
+                        value={shift.startTime}
+                        onChange={(e) =>
+                          setShifts((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, startTime: e.target.value } : item)),
+                          )
+                        }
+                      />
+                    </FormField>
+                    <FormField id={`wh-shift-end-${idx}`} label={idx === 0 ? 'End (24h)' : ''} required>
+                      <Input
+                        id={`wh-shift-end-${idx}`}
+                        required
+                        placeholder="18:00"
+                        pattern="^([01]\d|2[0-3]):[0-5]\d$"
+                        value={shift.endTime}
+                        onChange={(e) =>
+                          setShifts((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, endTime: e.target.value } : item)),
+                          )
+                        }
+                      />
+                    </FormField>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)', paddingBottom: '2px' }}>
+                      {isOvernight && (
+                        <StatusBadge tone="info">Overnight (+1d)</StatusBadge>
+                      )}
+                      {shifts.length > 1 && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setShifts((prev) => prev.filter((_, i) => i !== idx))}
+                        >
+                          Remove
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
           <FormField id="wh-addr" label="Address Line 1" required>
@@ -483,6 +703,25 @@ export function WarehousesListPage() {
             </FormField>
           </div>
 
+          <div className="grid-2">
+            <FormField id="wh-gln" label="External GS1 GLN (Optional, 13 digits)">
+              <Input
+                id="wh-gln"
+                value={gln}
+                onChange={(e) => setGln(e.target.value.replace(/\D/g, '').slice(0, 13))}
+                placeholder="Leave blank if unassigned"
+              />
+            </FormField>
+            <FormField id="wh-desc" label="Operational Description (Optional)">
+              <Input
+                id="wh-desc"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Primary regional hub"
+              />
+            </FormField>
+          </div>
+
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
             <Switch
               label="Activate immediately"
@@ -498,6 +737,84 @@ export function WarehousesListPage() {
             </Button>
             <Button type="submit" variant="primary" loading={submitting}>
               Create Warehouse
+            </Button>
+          </div>
+        </form>
+      </Drawer>
+
+      <Drawer
+        open={Boolean(maintenanceTarget)}
+        title={`Set Maintenance — ${maintenanceTarget?.code ?? ''}`}
+        onClose={() => setMaintenanceTarget(null)}
+      >
+        <form onSubmit={handleSubmitMaintenance} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)', margin: 0 }}>
+            Pause normal operations for {maintenanceTarget?.name ?? ''} and optionally schedule an expected end time ({maintenanceTarget?.timezone ?? 'UTC'}).
+          </p>
+          {maintenanceError && (
+            <div className="badge badge-danger" style={{ padding: 'var(--space-2) var(--space-3)' }}>
+              {maintenanceError}
+            </div>
+          )}
+
+          <FormField id="wh-maint-reason" label="Maintenance Reason" required>
+            <Textarea
+              id="wh-maint-reason"
+              required
+              rows={3}
+              placeholder="e.g. Scheduled electrical inspection, dock door repair, annual stock audit..."
+              value={maintenanceReason}
+              onChange={(e) => setMaintenanceReason(e.target.value)}
+            />
+          </FormField>
+
+          <FormField id="wh-maint-mode" label="Maintenance Duration">
+            <Select
+              id="wh-maint-mode"
+              value={maintenanceMode}
+              onChange={(e) => setMaintenanceMode(e.target.value as 'scheduled' | 'indefinite')}
+              options={[
+                { value: 'scheduled', label: 'Schedule end date & time' },
+                { value: 'indefinite', label: 'Until manually resumed' },
+              ]}
+            />
+          </FormField>
+
+          {maintenanceMode === 'scheduled' && (
+            <div className="grid-2">
+              <FormField
+                id="wh-maint-end-date"
+                label={`End Date (${maintenanceTarget?.timezone ?? 'UTC'})`}
+                required
+              >
+                <Input
+                  id="wh-maint-end-date"
+                  type="date"
+                  required
+                  value={maintenanceEndDate}
+                  onChange={(e) => setMaintenanceEndDate(e.target.value)}
+                />
+              </FormField>
+              <FormField id="wh-maint-end-time" label="End Time (24h HH:MM)" required>
+                <Input
+                  id="wh-maint-end-time"
+                  type="text"
+                  required
+                  placeholder="18:00"
+                  pattern="^([01]\d|2[0-3]):[0-5]\d$"
+                  value={maintenanceEndTime}
+                  onChange={(e) => setMaintenanceEndTime(e.target.value)}
+                />
+              </FormField>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)', marginTop: 'var(--space-2)' }}>
+            <Button type="button" variant="secondary" onClick={() => setMaintenanceTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={maintenanceSubmitting}>
+              Confirm Maintenance
             </Button>
           </div>
         </form>

@@ -9,12 +9,16 @@ import type {
   Location,
   LocationListQuery,
   LocationStatusChangeInput,
+  MultiTierLocationCreateInput,
+  MultiTierLocationPreviewInput,
+  MultiTierLocationPreviewResult,
   PaginationMeta,
   UpdateLocationInput,
   UpdateWarehouseInput,
   UpdateZoneInput,
   Warehouse,
   WarehouseListQuery,
+  WarehouseReadinessReport,
   WarehouseStatusChangeInput,
   Zone,
   ZoneStatusChangeInput,
@@ -186,4 +190,35 @@ export async function listAuditLogs(
   pageSize = 25,
 ): Promise<{ items: AuditLog[]; pagination: PaginationMeta }> {
   return apiFetch(`/api/v1/warehouses/${warehouseId}/audit-logs?page=${page}&pageSize=${pageSize}`);
+}
+
+export async function getWarehouseReadiness(warehouseId: string): Promise<WarehouseReadinessReport> {
+  return apiFetch(`/api/v1/warehouses/${warehouseId}/readiness`);
+}
+
+export async function previewMultiTierLocations(
+  warehouseId: string,
+  input: MultiTierLocationPreviewInput,
+): Promise<MultiTierLocationPreviewResult> {
+  return apiFetch(`/api/v1/warehouses/${warehouseId}/locations/multi-tier-preview`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function createMultiTierLocations(
+  warehouseId: string,
+  input: MultiTierLocationCreateInput,
+): Promise<{ createdCount: number; skippedCount: number; locations: Location[] }> {
+  return apiFetch(`/api/v1/warehouses/${warehouseId}/locations/multi-tier`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function getLocationLabel(
+  warehouseId: string,
+  locationId: string,
+): Promise<{ svgMarkup: string; location: Location; warehouseCode: string }> {
+  return apiFetch(`/api/v1/warehouses/${warehouseId}/locations/${locationId}/label`);
 }

@@ -1,18 +1,26 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
+  ApplyPackagingTemplateRequestSchema,
   AuditLogListQuerySchema,
   BarcodeLookupQuerySchema,
+  BulkBarcodeCommitRequestSchema,
+  BulkBarcodePreviewRequestSchema,
   CreatePackagingLevelSchema,
+  CreatePackagingTemplateSchema,
   CreateProductBarcodeSchema,
   CreateProductMediaSchema,
   CreateProductSchema,
   CreateProductUomSchema,
+  GenerateInternalBarcodeRequestSchema,
+  PackagingTemplateListQuerySchema,
   ProductImportCommitRequestSchema,
   ProductImportPreviewRequestSchema,
   ProductListQuerySchema,
   ProductStatusChangeSchema,
   ReorderProductMediaSchema,
+  ScanOnboardBarcodeRequestSchema,
   UpdatePackagingLevelSchema,
+  UpdatePackagingTemplateSchema,
   UpdateProductBarcodeSchema,
   UpdateProductIntelligenceSchema,
   UpdateProductMediaSchema,
@@ -498,6 +506,152 @@ export function registerWh03Routes(app: FastifyInstance, pool: DbPool | null): v
         request.principal!,
       );
       return { success: true, data: history, meta: buildMeta(request) };
+    },
+  );
+
+  // Packaging UOM Templates
+  app.get(
+    '/api/v1/products/packaging-templates',
+    { preHandler: requireRole(WH03_READ_ROLES) },
+    async (request) => {
+      const query = PackagingTemplateListQuerySchema.parse(request.query);
+      const { items, totalItems } = await service.listPackagingTemplates(query, request.principal!);
+      return {
+        success: true,
+        data: { items, pagination: buildPaginationMeta(query.page, query.pageSize, totalItems) },
+        meta: buildMeta(request),
+      };
+    },
+  );
+
+  app.post(
+    '/api/v1/products/packaging-templates',
+    { preHandler: requireRole(WH03_WRITE_ROLES) },
+    async (request, reply) => {
+      const body = CreatePackagingTemplateSchema.parse(request.body);
+      const created = await service.createPackagingTemplate(body, request.principal!, getActor(request));
+      return reply.status(201).send({ success: true, data: created, meta: buildMeta(request) });
+    },
+  );
+
+  app.patch(
+    '/api/v1/products/packaging-templates/:templateId',
+    { preHandler: requireRole(WH03_WRITE_ROLES) },
+    async (request) => {
+      const { templateId } = request.params as { templateId: string };
+      const body = UpdatePackagingTemplateSchema.parse(request.body);
+      const updated = await service.updatePackagingTemplate(
+        UuidSchema.parse(templateId),
+        body,
+        request.principal!,
+        getActor(request),
+      );
+      return { success: true, data: updated, meta: buildMeta(request) };
+    },
+  );
+
+  app.delete(
+    '/api/v1/products/packaging-templates/:templateId',
+    { preHandler: requireRole(WH03_WRITE_ROLES) },
+    async (request) => {
+      const { templateId } = request.params as { templateId: string };
+      await service.deletePackagingTemplate(
+        UuidSchema.parse(templateId),
+        request.principal!,
+        getActor(request),
+      );
+      return { success: true, data: { deleted: true }, meta: buildMeta(request) };
+    },
+  );
+
+  app.post(
+    '/api/v1/products/packaging-templates/:templateId/apply',
+    { preHandler: requireRole(WH03_WRITE_ROLES) },
+    async (request) => {
+      const { templateId } = request.params as { templateId: string };
+      const body = ApplyPackagingTemplateRequestSchema.parse(request.body);
+      const result = await service.applyPackagingTemplate(
+        UuidSchema.parse(templateId),
+        body,
+        request.principal!,
+        getActor(request),
+      );
+      return { success: true, data: result, meta: buildMeta(request) };
+    },
+  );
+
+  // Bulk Barcode Import & Internal Barcode Generation
+  app.post(
+    '/api/v1/products/barcodes/import/preview',
+    { preHandler: requireRole(WH03_IMPORT_ROLES) },
+    async (request) => {
+      const body = BulkBarcodePreviewRequestSchema.parse(request.body);
+      const preview = await service.previewBulkBarcodeImport(body, request.principal!);
+      return { success: true, data: preview, meta: buildMeta(request) };
+    },
+  );
+
+  app.post(
+    '/api/v1/products/barcodes/import/commit',
+    { preHandler: requireRole(WH03_IMPORT_ROLES) },
+    async (request, reply) => {
+      const body = BulkBarcodeCommitRequestSchema.parse(request.body);
+      const result = await service.commitBulkBarcodeImport(body, request.principal!, getActor(request));
+      return reply.status(201).send({ success: true, data: result, meta: buildMeta(request) });
+    },
+  );
+
+  app.post(
+    '/api/v1/products/:productId/barcodes/generate-internal',
+    { preHandler: requireRole(WH03_WRITE_ROLES) },
+    async (request, reply) => {
+      const { productId } = request.params as { productId: string };
+      const body = GenerateInternalBarcodeRequestSchema.parse(request.body);
+      const result = await service.generateInternalBarcode(
+        UuidSchema.parse(productId),
+        body,
+        request.principal!,
+        getActor(request),
+      );
+      return reply.status(201).send({ success: true, data: result, meta: buildMeta(request) });
+    },
+  );
+
+  app.get(
+    '/api/v1/products/:productId/barcodes/:barcodeId/label.svg',
+    { preHandler: requireRole(WH03_READ_ROLES) },
+    async (request, reply) => {
+      const { productId, barcodeId } = request.params as { productId: string; barcodeId: string };
+      const { svgMarkup } = await service.getBarcodeLabelSvg(
+        UuidSchema.parse(productId),
+        UuidSchema.parse(barcodeId),
+        request.principal!,
+      );
+      return reply.type('image/svg+xml; charset=utf-8').send(svgMarkup);
+    },
+  );
+
+  app.get(
+    '/api/v1/products/:productId/barcodes/:barcodeId/label',
+    { preHandler: requireRole(WH03_READ_ROLES) },
+    async (request, reply) => {
+      const { productId, barcodeId } = request.params as { productId: string; barcodeId: string };
+      const result = await service.getBarcodeLabelSvg(
+        UuidSchema.parse(productId),
+        UuidSchema.parse(barcodeId),
+        request.principal!,
+      );
+      return reply.send({ success: true, data: result, meta: buildMeta(request) });
+    },
+  );
+
+  app.post(
+    '/api/v1/products/scan-onboard',
+    { preHandler: requireRole(WH03_WRITE_ROLES) },
+    async (request, reply) => {
+      const body = ScanOnboardBarcodeRequestSchema.parse(request.body);
+      const result = await service.scanOnboardBarcode(body, request.principal!, getActor(request));
+      return reply.status(201).send({ success: true, data: result, meta: buildMeta(request) });
     },
   );
 }
