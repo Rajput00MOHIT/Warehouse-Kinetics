@@ -86,6 +86,17 @@ export function registerWh10Routes(app: FastifyInstance, pool: DbPool | null): v
     },
   );
 
+  app.get(
+    '/api/v1/packing/tasks/:taskId/cartonize',
+    { preHandler: requireRole(WH10_READ_ROLES) },
+    async (request) => {
+      const { taskId } = request.params as { taskId: string };
+      UuidSchema.parse(taskId);
+      const data = await service.recommendCartons(request.principal!, taskId);
+      return { success: true, data, meta: buildMeta(request) };
+    },
+  );
+
   app.post(
     '/api/v1/packing/tasks/materialize',
     { preHandler: requireRole(WH10_MANAGE_ROLES) },

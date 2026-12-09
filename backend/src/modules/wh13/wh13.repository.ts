@@ -106,6 +106,11 @@ export interface BillingStatementRow {
   statement_total: string | number;
   status: string;
   finalized_at: Date | string | null;
+  payment_status?: string;
+  due_date_utc?: Date | string | null;
+  paid_at?: Date | string | null;
+  last_reminder_sent_at?: Date | string | null;
+  reminder_count?: number;
   version: number;
   created_at: Date | string;
   updated_at: Date | string;

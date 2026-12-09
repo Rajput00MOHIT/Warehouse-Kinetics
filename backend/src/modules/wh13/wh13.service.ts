@@ -25,6 +25,7 @@ import type { RequestPrincipal } from '../../middleware/auth.js';
 import { AppError } from '../../utils/errors.js';
 import type { AuditActorContext } from '../wh01/wh01.service.js';
 import { Wh06Repository } from '../wh06/wh06.repository.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import {
   Wh13Repository,
   type BillableEventRow,
@@ -228,6 +229,13 @@ function mapStatement(
     statementTotal: Number(row.statement_total),
     status: row.status as BillingStatement['status'],
     finalizedAt: row.finalized_at ? toIso(row.finalized_at) : null,
+    ...(row.payment_status ? { paymentStatus: row.payment_status as BillingStatement['paymentStatus'] } : {}),
+    ...(row.due_date_utc !== undefined ? { dueDateUtc: row.due_date_utc ? toIso(row.due_date_utc) : null } : {}),
+    ...(row.paid_at !== undefined ? { paidAt: row.paid_at ? toIso(row.paid_at) : null } : {}),
+    ...(row.last_reminder_sent_at !== undefined
+      ? { lastReminderSentAt: row.last_reminder_sent_at ? toIso(row.last_reminder_sent_at) : null }
+      : {}),
+    ...(row.reminder_count !== undefined ? { reminderCount: Number(row.reminder_count) } : {}),
     version: row.version,
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
@@ -264,10 +272,12 @@ function mapBillingRun(row: BillingRunRow, statement?: BillingStatement | null):
 export class Wh13Service {
   private readonly repo: Wh13Repository;
   private readonly wh06Repo: Wh06Repository;
+  private readonly notifications: NotificationsService;
 
   constructor(private readonly pool: DbPool) {
     this.repo = new Wh13Repository(pool);
     this.wh06Repo = new Wh06Repository();
+    this.notifications = new NotificationsService(pool);
   }
 
   private async resolveActiveContractAndRate(
@@ -900,6 +910,18 @@ export class Wh13Service {
         ],
       );
 
+      let effectiveTaxRate: string | null =
+        input.taxRatePercent !== undefined && input.taxRatePercent !== null
+          ? String(input.taxRatePercent)
+          : null;
+      if (effectiveTaxRate === null) {
+        const contractTaxRes = await tx.query<{ default_tax_rate_percent: string | null }>(
+          `SELECT default_tax_rate_percent::text FROM client_contracts WHERE id = $1`,
+          [contractInfo.contractId],
+        );
+        effectiveTaxRate = contractTaxRes.rows[0]?.default_tax_rate_percent ?? null;
+      }
+
       await tx.query(
         `INSERT INTO billing_statements (
           id, statement_number, billing_run_id, warehouse_id, client_id,
@@ -921,9 +943,7 @@ export class Wh13Service {
           contractInfo.currency,
           input.periodStartUtc,
           input.periodEndUtc,
-          input.taxRatePercent !== undefined && input.taxRatePercent !== null
-            ? String(input.taxRatePercent)
-            : null,
+          effectiveTaxRate,
         ],
       );
 
@@ -1191,7 +1211,38 @@ export class Wh13Service {
       });
     });
 
-    return this.loadBillingRunDetail(this.pool, runId);
+    const detail = await this.loadBillingRunDetail(this.pool, runId);
+    if (detail.statement) {
+      try {
+        const clientRes = await this.pool.query<{ display_name: string; billing_email: string | null }>(
+          `SELECT display_name, billing_email FROM clients WHERE id = $1`,
+          [detail.statement.clientId],
+        );
+        const billingEmail = clientRes.rows[0]?.billing_email?.trim();
+        if (billingEmail) {
+          const dueLabel = detail.statement.dueDateUtc ? detail.statement.dueDateUtc.slice(0, 10) : 'upon receipt';
+          await this.notifications.dispatchNotification({
+            idempotencyKey: `wh13:stmt-finalized:${detail.statement.id}`,
+            eventType: 'billing.statement_finalized',
+            channels: ['email'],
+            clientId: detail.statement.clientId,
+            recipientAddress: billingEmail,
+            subject: `Billing Statement ${detail.statement.statementNumber} Finalized`,
+            body: `Hello ${clientRes.rows[0]?.display_name ?? 'Client'},\n\nYour billing statement ${detail.statement.statementNumber} for ${detail.statement.currency} ${detail.statement.statementTotal.toFixed(2)} has been finalized. Payment is due by ${dueLabel}.\n\nYou can view and download the PDF statement in your Client Portal.`,
+            payload: {
+              statementId: detail.statement.id,
+              statementNumber: detail.statement.statementNumber,
+              statementTotal: detail.statement.statementTotal,
+              currency: detail.statement.currency,
+              dueDateUtc: detail.statement.dueDateUtc ?? null,
+            },
+          });
+        }
+      } catch {
+        // Non-blocking email dispatch
+      }
+    }
+    return detail;
   }
 
   async finalizeBillingRun(
@@ -1236,14 +1287,19 @@ export class Wh13Service {
         client_id: string;
         currency: string;
         statement_total: string;
+        due_date_utc: Date | string | null;
       }>(
         `UPDATE billing_statements
          SET status = 'finalized',
              finalized_at = CURRENT_TIMESTAMP,
+             due_date_utc = COALESCE(
+               due_date_utc,
+               CURRENT_TIMESTAMP + (COALESCE((SELECT payment_terms_days FROM clients WHERE id = billing_statements.client_id), 15) * INTERVAL '1 day')
+             ),
              version = version + 1,
              updated_at = CURRENT_TIMESTAMP
          WHERE billing_run_id = $1
-         RETURNING id, statement_number, client_id, currency, statement_total::text`,
+         RETURNING id, statement_number, client_id, currency, statement_total::text, due_date_utc`,
         [runId],
       );
 
@@ -1297,7 +1353,38 @@ export class Wh13Service {
       });
     });
 
-    return this.loadBillingRunDetail(this.pool, runId);
+    const detail = await this.loadBillingRunDetail(this.pool, runId);
+    if (detail.statement) {
+      try {
+        const clientRes = await this.pool.query<{ display_name: string; billing_email: string | null }>(
+          `SELECT display_name, billing_email FROM clients WHERE id = $1`,
+          [detail.statement.clientId],
+        );
+        const billingEmail = clientRes.rows[0]?.billing_email?.trim();
+        if (billingEmail) {
+          const dueLabel = detail.statement.dueDateUtc ? detail.statement.dueDateUtc.slice(0, 10) : 'upon receipt';
+          await this.notifications.dispatchNotification({
+            idempotencyKey: `wh13:stmt-finalized:${detail.statement.id}`,
+            eventType: 'billing.statement_finalized',
+            channels: ['email'],
+            clientId: detail.statement.clientId,
+            recipientAddress: billingEmail,
+            subject: `Billing Statement ${detail.statement.statementNumber} Finalized`,
+            body: `Hello ${clientRes.rows[0]?.display_name ?? 'Client'},\n\nYour billing statement ${detail.statement.statementNumber} for ${detail.statement.currency} ${detail.statement.statementTotal.toFixed(2)} has been finalized. Payment is due by ${dueLabel}.\n\nYou can view and download the PDF statement in your Client Portal.`,
+            payload: {
+              statementId: detail.statement.id,
+              statementNumber: detail.statement.statementNumber,
+              statementTotal: detail.statement.statementTotal,
+              currency: detail.statement.currency,
+              dueDateUtc: detail.statement.dueDateUtc ?? null,
+            },
+          });
+        }
+      } catch {
+        // Non-blocking email dispatch
+      }
+    }
+    return detail;
   }
 
   async cancelBillingRun(
@@ -1368,7 +1455,38 @@ export class Wh13Service {
       });
     });
 
-    return this.loadBillingRunDetail(this.pool, runId);
+    const detail = await this.loadBillingRunDetail(this.pool, runId);
+    if (detail.statement) {
+      try {
+        const clientRes = await this.pool.query<{ display_name: string; billing_email: string | null }>(
+          `SELECT display_name, billing_email FROM clients WHERE id = $1`,
+          [detail.statement.clientId],
+        );
+        const billingEmail = clientRes.rows[0]?.billing_email?.trim();
+        if (billingEmail) {
+          const dueLabel = detail.statement.dueDateUtc ? detail.statement.dueDateUtc.slice(0, 10) : 'upon receipt';
+          await this.notifications.dispatchNotification({
+            idempotencyKey: `wh13:stmt-finalized:${detail.statement.id}`,
+            eventType: 'billing.statement_finalized',
+            channels: ['email'],
+            clientId: detail.statement.clientId,
+            recipientAddress: billingEmail,
+            subject: `Billing Statement ${detail.statement.statementNumber} Finalized`,
+            body: `Hello ${clientRes.rows[0]?.display_name ?? 'Client'},\n\nYour billing statement ${detail.statement.statementNumber} for ${detail.statement.currency} ${detail.statement.statementTotal.toFixed(2)} has been finalized. Payment is due by ${dueLabel}.\n\nYou can view and download the PDF statement in your Client Portal.`,
+            payload: {
+              statementId: detail.statement.id,
+              statementNumber: detail.statement.statementNumber,
+              statementTotal: detail.statement.statementTotal,
+              currency: detail.statement.currency,
+              dueDateUtc: detail.statement.dueDateUtc ?? null,
+            },
+          });
+        }
+      } catch {
+        // Non-blocking email dispatch
+      }
+    }
+    return detail;
   }
 
   async listStatements(
@@ -1683,5 +1801,315 @@ export class Wh13Service {
 
     const updated = await this.repo.findAdjustmentById(this.pool, adjustmentId);
     return mapAdjustment(updated!);
+  }
+
+  async updateStatementPaymentStatus(
+    principal: RequestPrincipal,
+    statementId: string,
+    paymentStatus: 'unpaid' | 'partially_paid' | 'paid',
+    actor: AuditActorContext,
+  ): Promise<BillingStatement> {
+    assertHasRole(principal, WH13_APPROVE_ROLES);
+    const stmt = await this.repo.findStatementById(this.pool, statementId);
+    if (!stmt) {
+      throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Billing statement not found.' });
+    }
+    assertWarehouseScope(principal, stmt.warehouse_id);
+    if (stmt.status !== 'finalized') {
+      throw new AppError({
+        statusCode: 409,
+        code: 'CONFLICT',
+        message: 'Only finalized statements can update payment status.',
+      });
+    }
+
+    await withTransaction(this.pool, async (tx) => {
+      await tx.query(
+        `UPDATE billing_statements
+         SET payment_status = $2,
+             paid_at = CASE WHEN $2 = 'paid' THEN COALESCE(paid_at, CURRENT_TIMESTAMP) ELSE NULL END,
+             version = version + 1,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1`,
+        [statementId, paymentStatus],
+      );
+      await this.wh06Repo.insertAuditLog(tx, {
+        entityType: 'billing_statement',
+        entityId: statementId,
+        warehouseId: stmt.warehouse_id,
+        action: 'billing_statement_payment_updated',
+        actorId: actor.actorId,
+        actorRole: actor.actorRole,
+        sourceSystem: 'wh13',
+        requestId: actor.requestId,
+        previousValue: { paymentStatus: stmt.payment_status ?? 'unpaid' },
+        newValue: { paymentStatus },
+        reason: null,
+      });
+    });
+
+    return this.getStatementById(principal, statementId);
+  }
+
+  async sendStatementReminder(
+    principal: RequestPrincipal,
+    statementId: string,
+    actor: AuditActorContext,
+  ): Promise<{ statement: BillingStatement; emailStatus: string; recipientEmail: string | null }> {
+    assertHasRole(principal, WH13_PREPARE_ROLES);
+    const stmt = await this.repo.findStatementById(this.pool, statementId);
+    if (!stmt) {
+      throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Billing statement not found.' });
+    }
+    assertWarehouseScope(principal, stmt.warehouse_id);
+    if (stmt.status !== 'finalized') {
+      throw new AppError({
+        statusCode: 409,
+        code: 'CONFLICT',
+        message: 'Payment reminders can only be sent for finalized statements.',
+      });
+    }
+    if (stmt.payment_status === 'paid') {
+      throw new AppError({
+        statusCode: 409,
+        code: 'CONFLICT',
+        message: 'This statement is already marked as paid.',
+      });
+    }
+
+    const clientRes = await this.pool.query<{ display_name: string; billing_email: string | null }>(
+      `SELECT display_name, billing_email FROM clients WHERE id = $1`,
+      [stmt.client_id],
+    );
+    const clientName = clientRes.rows[0]?.display_name ?? 'Client';
+    const recipientEmail = clientRes.rows[0]?.billing_email?.trim() ?? null;
+    const nextReminderNum = Number(stmt.reminder_count ?? 0) + 1;
+    const tierLabel =
+      nextReminderNum === 1 ? 'First Payment Reminder' : nextReminderNum === 2 ? 'Second Overdue Notice' : 'Final Overdue Notice';
+    const dueLabel = stmt.due_date_utc ? toDateOnly(stmt.due_date_utc) : 'upon receipt';
+    const subject = `${tierLabel}: Statement ${stmt.statement_number} (${stmt.currency} ${Number(stmt.statement_total).toFixed(2)})`;
+    const body = `Hello ${clientName},\n\nThis is a ${tierLabel.toLowerCase()} for finalized statement ${stmt.statement_number} totaling ${stmt.currency} ${Number(stmt.statement_total).toFixed(2)} (Due: ${dueLabel}).\n\nPlease remit payment at your earliest convenience or review the invoice in your Client Portal.`;
+
+    await withTransaction(this.pool, async (tx) => {
+      await tx.query(
+        `UPDATE billing_statements
+         SET reminder_count = reminder_count + 1,
+             last_reminder_sent_at = CURRENT_TIMESTAMP,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1`,
+        [statementId],
+      );
+      try {
+        await tx.query('SAVEPOINT reminder_portal_sp');
+        await tx.query(
+          `INSERT INTO client_notifications (id, client_id, category, severity, title, message, entity_type, entity_id)
+           VALUES ($1, $2, 'billing', 'warning', $3, $4, 'billing_statement', $5)`,
+          [randomUUID(), stmt.client_id, subject, body, statementId],
+        );
+        await tx.query('RELEASE SAVEPOINT reminder_portal_sp');
+      } catch {
+        await tx.query('ROLLBACK TO SAVEPOINT reminder_portal_sp').catch(() => undefined);
+      }
+      await this.wh06Repo.insertAuditLog(tx, {
+        entityType: 'billing_statement',
+        entityId: statementId,
+        warehouseId: stmt.warehouse_id,
+        action: 'billing_statement_reminder_sent',
+        actorId: actor.actorId,
+        actorRole: actor.actorRole,
+        sourceSystem: 'wh13',
+        requestId: actor.requestId,
+        previousValue: { reminderCount: stmt.reminder_count ?? 0 },
+        newValue: { reminderCount: nextReminderNum, recipientEmail },
+        reason: tierLabel,
+      });
+    });
+
+    let emailStatus = 'no_billing_email';
+    if (recipientEmail) {
+      const dispatch = await this.notifications.dispatchNotification({
+        idempotencyKey: `wh13:stmt-reminder:${statementId}:${nextReminderNum}`,
+        eventType: 'billing.overdue_reminder',
+        channels: ['email'],
+        clientId: stmt.client_id,
+        recipientAddress: recipientEmail,
+        subject,
+        body,
+        payload: {
+          statementId,
+          statementNumber: stmt.statement_number,
+          reminderNumber: nextReminderNum,
+          statementTotal: Number(stmt.statement_total),
+          currency: stmt.currency,
+        },
+      });
+      emailStatus = dispatch.statuses.email ?? 'queued';
+    }
+
+    const updated = await this.getStatementById(principal, statementId);
+    return { statement: updated, emailStatus, recipientEmail };
+  }
+
+  async processOverdueStatementReminders(
+    actor: AuditActorContext,
+  ): Promise<{ checked: number; remindersSent: number; statementNumbers: string[] }> {
+    const overdueRes = await this.pool.query<{ id: string; statement_number: string }>(
+      `SELECT id, statement_number
+       FROM billing_statements
+       WHERE status = 'finalized'
+         AND payment_status IN ('unpaid', 'partially_paid')
+         AND statement_total > 0
+         AND due_date_utc IS NOT NULL
+         AND due_date_utc < NOW()
+         AND reminder_count < 3
+         AND (last_reminder_sent_at IS NULL OR last_reminder_sent_at <= NOW() - INTERVAL '3 days')
+       ORDER BY due_date_utc ASC
+       LIMIT 50`,
+    );
+
+    const systemPrincipal: RequestPrincipal = {
+      userId: actor.actorId,
+      email: 'scheduler@ops.local',
+      fullName: 'System Scheduler',
+      roles: ['warehouse_admin', 'finance_manager'],
+      warehouseIds: [],
+      hasGlobalWarehouseAccess: true,
+    };
+
+    const sentNumbers: string[] = [];
+    for (const row of overdueRes.rows) {
+      await this.sendStatementReminder(systemPrincipal, row.id, actor);
+      sentNumbers.push(row.statement_number);
+    }
+    return {
+      checked: overdueRes.rows.length,
+      remindersSent: sentNumbers.length,
+      statementNumbers: sentNumbers,
+    };
+  }
+
+  async rerateAllHeldEvents(
+    principal: RequestPrincipal,
+    filter: { clientId?: string; warehouseId?: string },
+    actor: AuditActorContext,
+  ): Promise<{ scanned: number; reratedCount: number; stillHeldCount: number }> {
+    assertHasRole(principal, WH13_PREPARE_ROLES);
+    const conditions: string[] = [`status = 'held_missing_rate'`];
+    const params: unknown[] = [];
+
+    if (!principal.hasGlobalWarehouseAccess) {
+      if (principal.warehouseIds.length === 0) {
+        return { scanned: 0, reratedCount: 0, stillHeldCount: 0 };
+      }
+      params.push(principal.warehouseIds);
+      conditions.push(`warehouse_id = ANY($${params.length}::uuid[])`);
+    }
+    if (filter.warehouseId) {
+      assertWarehouseScope(principal, filter.warehouseId);
+      params.push(filter.warehouseId);
+      conditions.push(`warehouse_id = $${params.length}`);
+    }
+    if (filter.clientId) {
+      params.push(filter.clientId);
+      conditions.push(`client_id = $${params.length}`);
+    }
+
+    const heldRes = await this.pool.query<{ id: string }>(
+      `SELECT id FROM billable_events WHERE ${conditions.join(' AND ')} ORDER BY event_timestamp ASC LIMIT 200`,
+      params,
+    );
+
+    let reratedCount = 0;
+    let stillHeldCount = 0;
+    for (const row of heldRes.rows) {
+      const updated = await this.rerateBillableEvent(principal, row.id, actor);
+      if (updated.status === 'rated') reratedCount += 1;
+      else stillHeldCount += 1;
+    }
+    return { scanned: heldRes.rows.length, reratedCount, stillHeldCount };
+  }
+
+  async runScheduledMonthlyBilling(
+    actor: AuditActorContext,
+  ): Promise<{ contractsChecked: number; runsCreated: number; runNumbers: string[] }> {
+    const now = new Date();
+    const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0));
+    const periodStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1, 0, 0, 0));
+    const monthKey = periodStart.toISOString().slice(0, 7);
+
+    const contractsRes = await this.pool.query<{
+      client_id: string;
+      warehouse_id: string;
+      default_tax_rate_percent: string | null;
+    }>(
+      `SELECT DISTINCT ON (cc.client_id, cc.warehouse_id)
+              cc.client_id, cc.warehouse_id, cc.default_tax_rate_percent::text
+       FROM client_contracts cc
+       JOIN client_warehouse_allocations cwa
+         ON cwa.client_id = cc.client_id AND cwa.warehouse_id = cc.warehouse_id AND cwa.is_active = true
+       JOIN warehouses w ON w.id = cc.warehouse_id AND w.status = 'active'
+       WHERE cc.status = 'active'
+         AND cc.auto_billing_enabled = true
+         AND cc.effective_date <= $1::date
+         AND (cc.expiry_date IS NULL OR cc.expiry_date >= $2::date)
+       ORDER BY cc.client_id, cc.warehouse_id, cc.version DESC`,
+      [periodEnd.toISOString().slice(0, 10), periodStart.toISOString().slice(0, 10)],
+    );
+
+    const systemPrincipal: RequestPrincipal = {
+      userId: actor.actorId,
+      email: 'scheduler@ops.local',
+      fullName: 'System Scheduler',
+      roles: ['warehouse_admin', 'finance_manager'],
+      warehouseIds: [],
+      hasGlobalWarehouseAccess: true,
+    };
+
+    const runNumbers: string[] = [];
+    for (const c of contractsRes.rows) {
+      const existing = await this.pool.query<{ id: string }>(
+        `SELECT id FROM billing_runs
+         WHERE warehouse_id = $1 AND client_id = $2
+           AND period_start_utc = $3::timestamptz AND period_end_utc = $4::timestamptz
+           AND status <> 'cancelled'
+         LIMIT 1`,
+        [c.warehouse_id, c.client_id, periodStart.toISOString(), periodEnd.toISOString()],
+      );
+      if (existing.rows[0]) continue;
+
+      const hasBillableActivity = await this.pool.query<{ id: string }>(
+        `SELECT id FROM billable_events
+         WHERE warehouse_id = $1 AND client_id = $2
+           AND status = 'rated'
+           AND event_timestamp >= $3::timestamptz AND event_timestamp < $4::timestamptz
+         LIMIT 1`,
+        [c.warehouse_id, c.client_id, periodStart.toISOString(), periodEnd.toISOString()],
+      );
+      if (!hasBillableActivity.rows[0]) continue;
+
+      try {
+        const run = await this.createBillingRun(
+          systemPrincipal,
+          {
+            warehouseId: c.warehouse_id,
+            clientId: c.client_id,
+            periodStartUtc: periodStart.toISOString(),
+            periodEndUtc: periodEnd.toISOString(),
+            taxRatePercent: c.default_tax_rate_percent !== null ? Number(c.default_tax_rate_percent) : undefined,
+            idempotencyKey: `auto-billing:${c.warehouse_id}:${c.client_id}:${monthKey}`,
+          },
+          actor,
+        );
+        runNumbers.push(run.runNumber);
+      } catch {
+        // Skip contracts without complete setup or conflicting runs
+      }
+    }
+
+    return {
+      contractsChecked: contractsRes.rows.length,
+      runsCreated: runNumbers.length,
+      runNumbers,
+    };
   }
 }

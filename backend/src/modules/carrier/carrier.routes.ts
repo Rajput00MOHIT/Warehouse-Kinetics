@@ -135,6 +135,21 @@ export function registerCarrierRoutes(
   );
 
   app.post(
+    '/api/v1/carriers/shipments/:shipmentId/rate-shop',
+    { preHandler: requireRole(CARRIER_READ_ROLES) },
+    async (request) => {
+      const { shipmentId } = request.params as { shipmentId: string };
+      const body = (request.body ?? {}) as { weightKg?: number };
+      const items = await service.rateShopShipment(
+        request.principal!,
+        UuidSchema.parse(shipmentId),
+        body.weightKg && Number(body.weightKg) > 0 ? Number(body.weightKg) : 1.5,
+      );
+      return { success: true, data: { items }, meta: buildMeta(request) };
+    },
+  );
+
+  app.post(
     '/api/v1/carriers/shipments/:shipmentId/book',
     { preHandler: requireRole(CARRIER_EXECUTE_ROLES) },
     async (request, reply) => {

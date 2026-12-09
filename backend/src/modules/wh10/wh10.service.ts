@@ -26,6 +26,12 @@ import { AppError } from '../../utils/errors.js';
 import type { AuditActorContext } from '../wh01/wh01.service.js';
 import { Wh06Repository } from '../wh06/wh06.repository.js';
 import {
+  recommendCartonsForItems,
+  type CartonCandidate,
+  type CartonizableItem,
+  type CartonizationResult,
+} from './cartonization.js';
+import {
   Wh10Repository,
   type DbClient,
   type PackExceptionRow,
@@ -1509,5 +1515,108 @@ export class Wh10Service {
 
       return mapException(updatedExcRes.rows[0]!);
     });
+  }
+
+  async recommendCartons(
+    principal: RequestPrincipal,
+    taskId: string,
+  ): Promise<CartonizationResult> {
+    assertHasRole(principal, WH10_READ_ROLES);
+    const task = await this.getPackTask(principal, taskId);
+    const lines = task.lines ?? [];
+
+    const activeLines = lines
+      .map((l) => {
+        const remaining = Math.max(0, l.pickedBaseQty - l.packedBaseQty);
+        return { line: l, qty: remaining > 0 ? remaining : l.pickedBaseQty };
+      })
+      .filter((x) => x.qty > 0);
+
+    const productIds = Array.from(new Set(activeLines.map((x) => x.line.productId)));
+    const dimsByProduct = new Map<
+      string,
+      { lengthCm: number; widthCm: number; heightCm: number; weightKg: number; usedDefaultDims: boolean }
+    >();
+
+    if (productIds.length > 0) {
+      const uomRes = await this.pool.query<{
+        product_id: string;
+        length_cm: string | null;
+        width_cm: string | null;
+        height_cm: string | null;
+        weight_kg: string | null;
+      }>(
+        `SELECT product_id, length_cm::text, width_cm::text, height_cm::text, weight_kg::text
+         FROM product_uoms
+         WHERE product_id = ANY($1::uuid[]) AND is_base = true`,
+        [productIds],
+      );
+      for (const r of uomRes.rows) {
+        const l = r.length_cm !== null ? Number(r.length_cm) : 0;
+        const w = r.width_cm !== null ? Number(r.width_cm) : 0;
+        const h = r.height_cm !== null ? Number(r.height_cm) : 0;
+        const wt = r.weight_kg !== null ? Number(r.weight_kg) : 0;
+        const hasDims = l > 0 && w > 0 && h > 0;
+        dimsByProduct.set(r.product_id, {
+          lengthCm: hasDims ? l : 10,
+          widthCm: hasDims ? w : 10,
+          heightCm: hasDims ? h : 10,
+          weightKg: wt > 0 ? wt : 0.5,
+          usedDefaultDims: !hasDims,
+        });
+      }
+    }
+
+    const items: CartonizableItem[] = activeLines.map(({ line, qty }) => {
+      const d = dimsByProduct.get(line.productId) ?? {
+        lengthCm: 10,
+        widthCm: 10,
+        heightCm: 10,
+        weightKg: 0.5,
+        usedDefaultDims: true,
+      };
+      return {
+        productId: line.productId,
+        sku: line.skuCode ?? line.productId.slice(0, 8),
+        productName: line.productName ?? 'Product',
+        quantity: qty,
+        lengthCm: d.lengthCm,
+        widthCm: d.widthCm,
+        heightCm: d.heightCm,
+        weightKg: d.weightKg,
+        usedDefaultDims: d.usedDefaultDims,
+      };
+    });
+
+    const tmplRes = await this.pool.query<{
+      id: string;
+      name: string;
+      length_cm: string;
+      width_cm: string;
+      height_cm: string;
+      weight_kg: string | null;
+    }>(
+      `SELECT id, name, length_cm::text, width_cm::text, height_cm::text, weight_kg::text
+       FROM packaging_templates
+       WHERE is_active = true
+         AND length_cm IS NOT NULL
+         AND width_cm IS NOT NULL
+         AND height_cm IS NOT NULL
+         AND (scope = 'global' OR client_id = $1)`,
+      [task.clientId],
+    );
+
+    const candidates: CartonCandidate[] = tmplRes.rows.map((t) => ({
+      id: t.id,
+      name: t.name,
+      cartonTypeCode: t.name.toUpperCase().replace(/[^A-Z0-9]+/g, '-').slice(0, 24) || 'CARTON',
+      lengthCm: Number(t.length_cm),
+      widthCm: Number(t.width_cm),
+      heightCm: Number(t.height_cm),
+      maxWeightKg: 35,
+      tareWeightKg: t.weight_kg !== null ? Number(t.weight_kg) : 0.4,
+    }));
+
+    return recommendCartonsForItems(items, candidates);
   }
 }

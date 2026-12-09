@@ -154,10 +154,12 @@ export function AcceptInvitePage() {
     try {
       setSubmitting(true);
       setError(null);
+      const trimmedName = fullName.trim();
+      const isEmailLike = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedName);
       const res = await acceptInvite({
         token: token.trim(),
         password,
-        fullName: fullName.trim() || undefined,
+        fullName: trimmedName && !isEmailLike ? trimmedName : undefined,
       });
       setDoneEmail(res.email);
     } catch (err: unknown) {
@@ -184,6 +186,7 @@ export function AcceptInvitePage() {
         >
           <Input
             id="ai-token"
+            autoComplete="off"
             value={token}
             onChange={(e) => setToken(e.target.value)}
             placeholder="Paste invitation token..."
@@ -191,10 +194,10 @@ export function AcceptInvitePage() {
           />
         </FormField>
         <FormField id="ai-name" label="Full Name (Optional)">
-          <Input id="ai-name" value={fullName} onChange={(e) => setFullName(e.target.value)} />
+          <Input id="ai-name" autoComplete="off" value={fullName} onChange={(e) => setFullName(e.target.value)} />
         </FormField>
         <FormField id="ai-pwd" label="Create Password (min 8 chars)" required>
-          <Input id="ai-pwd" type="password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={8} required />
+          <Input id="ai-pwd" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} minLength={8} required />
         </FormField>
         <Button type="submit" variant="primary" loading={submitting}>Activate Account</Button>
         <Link to="/login" style={{ fontSize: 'var(--text-xs)' }}>Go to Sign In</Link>

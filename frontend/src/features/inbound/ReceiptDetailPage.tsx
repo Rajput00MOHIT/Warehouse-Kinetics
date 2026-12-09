@@ -706,13 +706,39 @@ export function ReceiptDetailPage() {
             />
           </FormField>
           <FormField id="wh04-f-3" label="Counted Quantity" required>
-            <Input type="number" step="0.0001" min="0" value={countedQty} onChange={(e) => setCountedQty(e.target.value)} />
+            <Input
+              type="number"
+              step="0.0001"
+              min="0"
+              value={countedQty}
+              onChange={(e) => {
+                const nextCounted = e.target.value;
+                setCountedQty(nextCounted);
+                const c = Number(nextCounted) || 0;
+                const d = Number(damagedQty) || 0;
+                const r = Number(rejectedQty) || 0;
+                setAcceptedQty(String(Math.max(0, Number((c - d - r).toFixed(4)))));
+              }}
+            />
           </FormField>
-          <FormField id="wh04-f-4" label="Accepted Quantity" required>
+          <FormField id="wh04-f-4" label="Accepted Quantity" required helperText="Auto-calculated as Counted − Damaged − Rejected (editable).">
             <Input type="number" step="0.0001" min="0" value={acceptedQty} onChange={(e) => setAcceptedQty(e.target.value)} />
           </FormField>
           <FormField id="wh04-f-5" label="Damaged Quantity">
-            <Input type="number" step="0.0001" min="0" value={damagedQty} onChange={(e) => setDamagedQty(e.target.value)} />
+            <Input
+              type="number"
+              step="0.0001"
+              min="0"
+              value={damagedQty}
+              onChange={(e) => {
+                const nextDamaged = e.target.value;
+                setDamagedQty(nextDamaged);
+                const c = Number(countedQty) || 0;
+                const d = Number(nextDamaged) || 0;
+                const r = Number(rejectedQty) || 0;
+                setAcceptedQty(String(Math.max(0, Number((c - d - r).toFixed(4)))));
+              }}
+            />
           </FormField>
           {Number(damagedQty) > 0 ? (
             <FormField id="wh04-f-6" label="Damage Reason" required helperText="Minimum 5 characters.">
@@ -720,7 +746,20 @@ export function ReceiptDetailPage() {
             </FormField>
           ) : null}
           <FormField id="wh04-f-7" label="Rejected Quantity">
-            <Input type="number" step="0.0001" min="0" value={rejectedQty} onChange={(e) => setRejectedQty(e.target.value)} />
+            <Input
+              type="number"
+              step="0.0001"
+              min="0"
+              value={rejectedQty}
+              onChange={(e) => {
+                const nextRejected = e.target.value;
+                setRejectedQty(nextRejected);
+                const c = Number(countedQty) || 0;
+                const d = Number(damagedQty) || 0;
+                const r = Number(nextRejected) || 0;
+                setAcceptedQty(String(Math.max(0, Number((c - d - r).toFixed(4)))));
+              }}
+            />
           </FormField>
 
           {(() => {

@@ -130,6 +130,38 @@ const WORKFLOW_TILES: WorkflowTile[] = [
     icon: Boxes,
     allowedRoles: WH05_EXECUTE_ROLES,
   },
+  {
+    to: '/gate',
+    title: 'Gate & Yard Check-In',
+    description: 'Scan gate passes or vehicle plates to check in, dock, and check out',
+    moduleTag: 'GATE',
+    icon: Play,
+    allowedRoles: WH04_RECEIVE_ROLES,
+  },
+  {
+    to: '/damage',
+    title: 'Damage Report & Photo',
+    description: 'Scan damaged SKUs and upload camera photo evidence from the floor',
+    moduleTag: 'DMG',
+    icon: RotateCcw,
+    allowedRoles: WH05_EXECUTE_ROLES,
+  },
+  {
+    to: '/equipment',
+    title: 'Equipment Pre-Shift',
+    description: 'Scan forklift/scanner tags and submit pass/fail safety inspections',
+    moduleTag: 'EQUIP',
+    icon: ClipboardCheck,
+    allowedRoles: WH05_EXECUTE_ROLES,
+  },
+  {
+    to: '/labour',
+    title: 'Shift Clock-In / Out',
+    description: 'Scan worker badges to record shift attendance clock-in and clock-out',
+    moduleTag: 'LABOUR',
+    icon: PackageCheck,
+    allowedRoles: WH05_EXECUTE_ROLES,
+  },
 ];
 
 interface QueuedWorkItem {

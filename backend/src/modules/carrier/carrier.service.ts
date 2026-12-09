@@ -42,6 +42,7 @@ import {
   type CarrierAccountRow,
 } from './carrier.repository.js';
 import { ShiprocketAdapter } from './shiprocket.adapter.js';
+import { SandboxCarrierAdapter } from './sandbox.adapter.js';
 
 export class CarrierService {
   private readonly repo = new CarrierRepository();
@@ -58,6 +59,9 @@ export class CarrierService {
       '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
     const shiprocket = new ShiprocketAdapter();
     this.adapters.set(shiprocket.providerCode, shiprocket);
+    for (const code of ['delhivery', 'bluedart', 'dhl', 'fedex'] as const) {
+      this.adapters.set(code, new SandboxCarrierAdapter(code));
+    }
   }
 
   private requirePool(): DbPool {
@@ -749,5 +753,87 @@ export class CarrierService {
     });
 
     return { processed, deduplicated };
+  }
+
+  public async rateShopShipment(
+    principal: RequestPrincipal,
+    shipmentId: string,
+    weightKg = 1.5,
+  ): Promise<Array<CarrierRateQuote & { carrierAccountId: string; accountLabel: string }>> {
+    const pool = this.requirePool();
+    const shpRes = await pool.query<{
+      id: string;
+      warehouse_id: string;
+      delivery_postal_code: string | null;
+    }>(`SELECT id, warehouse_id, delivery_postal_code FROM shipments WHERE id = $1`, [shipmentId]);
+    const shp = shpRes.rows[0];
+    if (!shp) {
+      throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Shipment not found.' });
+    }
+    assertWarehouseScope(principal, shp.warehouse_id);
+
+    const accounts = await this.repo.listAccounts(pool, [shp.warehouse_id]);
+    const activeAccounts = accounts.filter((a) => a.isActive);
+    const quotes: Array<CarrierRateQuote & { carrierAccountId: string; accountLabel: string }> = [];
+
+    for (const acct of activeAccounts) {
+      const adapter = this.adapters.get(acct.providerCode);
+      if (!adapter) continue;
+      const acctRow = await this.repo.findAccountById(pool, acct.id);
+      if (!acctRow) continue;
+      try {
+        const res = await adapter.getRates({
+          environment: acct.environment,
+          credentials: this.decryptAccountCredentials(acctRow),
+          pickupPostalCode: '400001',
+          deliveryPostalCode: shp.delivery_postal_code ?? '110001',
+          weightKg,
+        });
+        for (const q of res) {
+          quotes.push({
+            ...q,
+            carrierAccountId: acct.id,
+            accountLabel: acct.accountName,
+          });
+        }
+      } catch {
+        // Skip accounts that fail rate lookup
+      }
+    }
+
+    return quotes.sort((a, b) => a.quotedRate - b.quotedRate);
+  }
+
+  public async syncAllActiveTracking(): Promise<{ bookingsChecked: number; syncedCount: number }> {
+    const pool = this.requirePool();
+    const res = await pool.query<{ id: string }>(
+      `SELECT id
+       FROM carrier_bookings
+       WHERE booking_status IN ('booked', 'label_ready')
+         AND awb_tracking_number IS NOT NULL
+         AND carrier_tracking_status NOT IN ('delivered', 'returned_to_origin', 'cancelled')
+       ORDER BY COALESCE(last_synced_at, created_at) ASC
+       LIMIT 30`,
+    );
+
+    const systemPrincipal: RequestPrincipal = {
+      userId: '00000000-0000-0000-0000-000000000000',
+      email: 'scheduler@ops.local',
+      fullName: 'System Scheduler',
+      roles: ['warehouse_admin'],
+      warehouseIds: [],
+      hasGlobalWarehouseAccess: true,
+    };
+
+    let syncedCount = 0;
+    for (const row of res.rows) {
+      try {
+        await this.syncBookingTracking(systemPrincipal, row.id);
+        syncedCount += 1;
+      } catch {
+        // Continue remaining bookings
+      }
+    }
+    return { bookingsChecked: res.rows.length, syncedCount };
   }
 }

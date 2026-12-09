@@ -11,7 +11,12 @@ import type { RequestPrincipal } from '../../middleware/auth.js';
 import { AppError } from '../../utils/errors.js';
 import { AuthService } from '../auth/auth.service.js';
 import { hashPassword } from '../auth/password.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import { UsersRepository } from './users.repository.js';
+
+function getAppOrigin(): string {
+  return process.env.WEB_APP_ORIGIN?.trim() || 'http://localhost:5173';
+}
 
 const MANAGER_ASSIGNABLE_ROLES = new Set<InternalRole>([
   'operations_supervisor',
@@ -171,7 +176,7 @@ export class UsersService {
       });
     }
 
-    return withTransaction(pool, async (tx) => {
+    const result = await withTransaction(pool, async (tx) => {
       const existing = await tx.query<{ id: string }>(
         `SELECT id FROM users WHERE LOWER(email) = LOWER($1)`,
         [input.email],
@@ -291,6 +296,39 @@ export class UsersService {
           : {}),
       };
     });
+
+    try {
+      const notifications = new NotificationsService(pool);
+      if (result.issuedInviteToken) {
+        const inviteUrl = `${getAppOrigin()}/accept-invite?token=${encodeURIComponent(result.issuedInviteToken)}`;
+        await notifications.dispatchNotification({
+          idempotencyKey: `users:invite:${result.employee.id}:${Date.now()}`,
+          eventType: 'auth.employee_invite',
+          channels: ['email'],
+          recipientUserId: result.employee.id,
+          recipientAddress: result.employee.email,
+          subject: 'Warehouse Kinetics — Complete Your Employee Onboarding',
+          body: `Hello ${result.employee.fullName},\n\nYou have been invited to Warehouse Kinetics WMS.\n\nActivate your account here: ${inviteUrl}\nInvitation Token: ${result.issuedInviteToken}\nExpires: ${result.inviteExpiresAt}`,
+          payload: { userId: result.employee.id, inviteUrl },
+        });
+      } else if (result.issuedTemporaryPassword) {
+        const loginUrl = `${getAppOrigin()}/login`;
+        await notifications.dispatchNotification({
+          idempotencyKey: `users:temp-pwd:${result.employee.id}:${Date.now()}`,
+          eventType: 'auth.employee_temp_password',
+          channels: ['email'],
+          recipientUserId: result.employee.id,
+          recipientAddress: result.employee.email,
+          subject: 'Warehouse Kinetics — Your Employee Account Credentials',
+          body: `Hello ${result.employee.fullName},\n\nYour Warehouse Kinetics WMS account has been created.\n\nLogin URL: ${loginUrl}\nEmail: ${result.employee.email}\nTemporary Password: ${result.issuedTemporaryPassword}\n\nYou will be asked to change your password on first sign-in.`,
+          payload: { userId: result.employee.id, loginUrl },
+        });
+      }
+    } catch {
+      // Non-blocking email dispatch
+    }
+
+    return result;
   }
 
   public async updateEmployee(
@@ -439,7 +477,7 @@ export class UsersService {
     userId: string,
   ): Promise<{ userId: string; email: string; expiresAt: string; issuedInviteToken: string }> {
     const pool = this.requirePool();
-    return withTransaction(pool, async (tx) => {
+    const result = await withTransaction(pool, async (tx) => {
       const employee = await this.repo.findEmployeeById(tx, userId);
       if (!employee) {
         throw new AppError({ statusCode: 404, code: 'NOT_FOUND', message: 'Employee not found.' });
@@ -465,8 +503,32 @@ export class UsersService {
         afterState: { expiresAt },
       });
 
-      return { userId, email: employee.email, expiresAt, issuedInviteToken: rawToken };
+      return { userId, email: employee.email, fullName: employee.fullName, expiresAt, issuedInviteToken: rawToken };
     });
+
+    try {
+      const inviteUrl = `${getAppOrigin()}/accept-invite?token=${encodeURIComponent(result.issuedInviteToken)}`;
+      const notifications = new NotificationsService(pool);
+      await notifications.dispatchNotification({
+        idempotencyKey: `users:invite-resend:${result.userId}:${Date.now()}`,
+        eventType: 'auth.employee_invite',
+        channels: ['email'],
+        recipientUserId: result.userId,
+        recipientAddress: result.email,
+        subject: 'Warehouse Kinetics — Employee Onboarding Invitation (Resent)',
+        body: `Hello ${result.fullName},\n\nHere is your updated Warehouse Kinetics WMS onboarding invitation.\n\nActivate your account here: ${inviteUrl}\nInvitation Token: ${result.issuedInviteToken}\nExpires: ${result.expiresAt}`,
+        payload: { userId: result.userId, inviteUrl },
+      });
+    } catch {
+      // Non-blocking email dispatch
+    }
+
+    return {
+      userId: result.userId,
+      email: result.email,
+      expiresAt: result.expiresAt,
+      issuedInviteToken: result.issuedInviteToken,
+    };
   }
 
   public async issueTemporaryPassword(

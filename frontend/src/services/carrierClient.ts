@@ -81,6 +81,19 @@ export async function getCarrierRateQuotes(
   return res.items;
 }
 
+export async function rateShopCarrierShipment(
+  shipmentId: string,
+  weightKg = 1.5,
+): Promise<Array<CarrierRateQuote & { carrierAccountId: string; accountLabel: string }>> {
+  const res = await apiFetch<{
+    items: Array<CarrierRateQuote & { carrierAccountId: string; accountLabel: string }>;
+  }>(`/api/v1/carriers/shipments/${shipmentId}/rate-shop`, {
+    method: 'POST',
+    body: JSON.stringify({ weightKg }),
+  });
+  return res.items;
+}
+
 export async function bookCarrierShipment(
   shipmentId: string,
   input: BookCarrierShipmentInput,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import {
   INTERNAL_ROLES,
   USER_MANAGE_ROLES,
@@ -495,10 +496,10 @@ const ROLE_RESPONSIBILITIES: Record<InternalRole, string> = {
             </FormField>
           </div>
           <FormField id="emp-new-email" label="Email" required>
-            <Input id="emp-new-email" type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} required />
+            <Input id="emp-new-email" type="email" autoComplete="off" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} required />
           </FormField>
           <FormField id="emp-new-name" label="Full Name" required>
-            <Input id="emp-new-name" value={newFullName} onChange={(e) => setNewFullName(e.target.value)} required />
+            <Input id="emp-new-name" autoComplete="off" value={newFullName} onChange={(e) => setNewFullName(e.target.value)} required />
           </FormField>
           <FormField id="emp-new-role" label="Role & Responsibilities" required>
             <Select
@@ -533,23 +534,34 @@ const ROLE_RESPONSIBILITIES: Record<InternalRole, string> = {
             </label>
           )}
           {!newGlobalAccess && (
-            <FormField id="emp-new-wh" label="Assigned Warehouses" required>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', maxHeight: 160, overflowY: 'auto' }}>
-                {warehouses.map((w) => (
-                  <label key={w.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: 'var(--text-sm)' }}>
-                    <input
-                      type="checkbox"
-                      checked={newWarehouseIds.includes(w.id)}
-                      onChange={(e) =>
-                        setNewWarehouseIds((prev) =>
-                          e.target.checked ? [...prev, w.id] : prev.filter((id) => id !== w.id),
-                        )
-                      }
-                    />
-                    {w.code} — {w.name}
-                  </label>
-                ))}
-              </div>
+            <FormField id="emp-new-wh" label="Assigned Warehouses" required={warehouses.length > 0}>
+              {warehouses.length === 0 ? (
+                <Alert tone="info">
+                  No warehouses exist yet. You can create this employee now and assign warehouses
+                  later, enable <strong>Grant Global Warehouse Access</strong> above, or{' '}
+                  <Link to="/warehouses" className="text-blue-600 hover:underline font-medium">
+                    create a warehouse first
+                  </Link>
+                  .
+                </Alert>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', maxHeight: 160, overflowY: 'auto' }}>
+                  {warehouses.map((w) => (
+                    <label key={w.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: 'var(--text-sm)' }}>
+                      <input
+                        type="checkbox"
+                        checked={newWarehouseIds.includes(w.id)}
+                        onChange={(e) =>
+                          setNewWarehouseIds((prev) =>
+                            e.target.checked ? [...prev, w.id] : prev.filter((id) => id !== w.id),
+                          )
+                        }
+                      />
+                      {w.code} — {w.name}
+                    </label>
+                  ))}
+                </div>
+              )}
             </FormField>
           )}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.5rem' }}>
@@ -607,22 +619,32 @@ const ROLE_RESPONSIBILITIES: Record<InternalRole, string> = {
                   )}
                   {!editGlobalAccess && (
                     <FormField id="emp-edit-wh" label="Warehouse Access">
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', maxHeight: 140, overflowY: 'auto' }}>
-                        {warehouses.map((w) => (
-                          <label key={w.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: 'var(--text-sm)' }}>
-                            <input
-                              type="checkbox"
-                              checked={editWarehouseIds.includes(w.id)}
-                              onChange={(e) =>
-                                setEditWarehouseIds((prev) =>
-                                  e.target.checked ? [...prev, w.id] : prev.filter((id) => id !== w.id),
-                                )
-                              }
-                            />
-                            {w.code} — {w.name}
-                          </label>
-                        ))}
-                      </div>
+                      {warehouses.length === 0 ? (
+                        <Alert tone="info">
+                          No warehouses exist yet.{' '}
+                          <Link to="/warehouses" className="text-blue-600 hover:underline font-medium">
+                            Create a warehouse
+                          </Link>{' '}
+                          to assign warehouse-level scope.
+                        </Alert>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', maxHeight: 140, overflowY: 'auto' }}>
+                          {warehouses.map((w) => (
+                            <label key={w.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: 'var(--text-sm)' }}>
+                              <input
+                                type="checkbox"
+                                checked={editWarehouseIds.includes(w.id)}
+                                onChange={(e) =>
+                                  setEditWarehouseIds((prev) =>
+                                    e.target.checked ? [...prev, w.id] : prev.filter((id) => id !== w.id),
+                                  )
+                                }
+                              />
+                              {w.code} — {w.name}
+                            </label>
+                          ))}
+                        </div>
+                      )}
                     </FormField>
                   )}
                   <Button type="submit" variant="primary" loading={submitting}>Save Profile & Access</Button>

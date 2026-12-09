@@ -6,6 +6,11 @@ import { AppError } from '../../utils/errors.js';
 import { AuthRepository } from './auth.repository.js';
 import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from './mfa.js';
 import { hashPassword, verifyPassword } from './password.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
+
+function getAppOrigin(): string {
+  return process.env.WEB_APP_ORIGIN?.trim() || 'http://localhost:5173';
+}
 
 const SESSION_TTL_HOURS = 12;
 const RESET_TOKEN_TTL_MINUTES = 60;
@@ -230,6 +235,23 @@ export class AuthService {
       });
     }
 
+    try {
+      const resetUrl = `${getAppOrigin()}/reset-password?token=${encodeURIComponent(rawToken)}`;
+      const notifications = new NotificationsService(pool);
+      await notifications.dispatchNotification({
+        idempotencyKey: `auth:pwd-reset:${user.id}:${tokenHash.slice(0, 16)}`,
+        eventType: 'auth.password_reset',
+        channels: ['email'],
+        recipientUserId: user.id,
+        recipientAddress: user.email,
+        subject: 'Warehouse Kinetics — Password Reset Request',
+        body: `Hello ${user.full_name},\n\nWe received a request to reset your Warehouse Kinetics password.\n\nReset Link: ${resetUrl}\nReset Token: ${rawToken}\nExpires: ${expiresAt}\n\nIf you did not request this, you can safely ignore this email.`,
+        payload: { userId: user.id, expiresAt, resetUrl },
+      });
+    } catch {
+      // Non-blocking email dispatch
+    }
+
     return { accepted: true };
   }
 
@@ -319,7 +341,7 @@ export class AuthService {
     const pool = this.requirePool();
     const tokenHash = hashSessionToken(rawToken);
 
-    return withTransaction(pool, async (tx) => {
+    const result = await withTransaction(pool, async (tx) => {
       const tokenRow = await this.repo.findValidAuthToken(tx, tokenHash, 'invite');
       if (!tokenRow) {
         throw new AppError({
@@ -355,15 +377,42 @@ export class AuthService {
       }
 
       const newHash = await hashPassword(password);
+      const trimmedFullName = fullName?.trim();
+      const isEmailLike = Boolean(trimmedFullName && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedFullName));
+      const effectiveFullName =
+        trimmedFullName && (!isEmailLike || !user.full_name?.trim())
+          ? trimmedFullName
+          : user.full_name;
       await this.repo.updateUserPassword(tx, {
         userId: user.id,
         passwordHash: newHash,
         activateUser: false,
-        ...(fullName?.trim() ? { fullName: fullName.trim() } : {}),
+        ...(trimmedFullName && (!isEmailLike || !user.full_name?.trim())
+          ? { fullName: trimmedFullName }
+          : {}),
       });
 
-      return { accepted: true, email: user.email };
+      return { accepted: true as const, email: user.email, userId: user.id, fullName: effectiveFullName };
     });
+
+    try {
+      const loginUrl = `${getAppOrigin()}/login`;
+      const notifications = new NotificationsService(pool);
+      await notifications.dispatchNotification({
+        idempotencyKey: `auth:onboarding-confirmed:${result.userId}:${tokenHash.slice(0, 16)}`,
+        eventType: 'auth.onboarding_confirmed',
+        channels: ['email'],
+        recipientUserId: result.userId,
+        recipientAddress: result.email,
+        subject: 'Warehouse Kinetics — Account Activated & Onboarding Confirmed',
+        body: `Hello ${result.fullName || result.email},\n\nYour Warehouse Kinetics WMS account (${result.email}) is now active.\n\nSign in here: ${loginUrl}`,
+        payload: { userId: result.userId, email: result.email, loginUrl },
+      });
+    } catch {
+      // Non-blocking email dispatch
+    }
+
+    return { accepted: true, email: result.email };
   }
 
   public async issueInviteToken(

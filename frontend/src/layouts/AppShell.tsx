@@ -186,6 +186,14 @@ export const OPERATIONAL_NAV_GROUPS: OperationalNavGroup[] = [
         allowedRoles: WH07_NAV_ROLES,
       },
       {
+        to: '/vas',
+        label: 'Kitting & VAS',
+        moduleCode: 'WH-VAS',
+        description: 'Kit BOMs, assembly/relabeling work orders, and automatic VAS billing.',
+        icon: PackageCheck,
+        allowedRoles: WH06_NAV_ROLES,
+      },
+      {
         to: '/capacity-environment',
         label: 'Capacity',
         moduleCode: 'WH-CAPACITY',
@@ -718,9 +726,17 @@ export function AppShell({
                 >
                   <Bell size={15} />
                 </IconButton>
-                <div className="app-user-pill" aria-label="Authenticated user">
+                <div
+                  className="app-user-pill"
+                  aria-label="Authenticated user"
+                  title={`${user.fullName} (${user.email})`}
+                >
                   <User size={14} aria-hidden="true" />
-                  <span className="app-user-name">{user.fullName}</span>
+                  <span className="app-user-name">
+                    {user.fullName && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user.fullName)
+                      ? `${user.fullName} (${user.email})`
+                      : user.email}
+                  </span>
                   {user.roles[0] ? (
                     <span className="app-user-role">
                       <StatusBadge tone="info" withDot={false}>

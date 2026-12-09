@@ -52,6 +52,7 @@ import {
   listBillingRuns,
   listBillingStatements,
   rejectBillingAdjustment,
+  rerateAllHeldEvents,
   rerateBillableEvent,
 } from '../../services/wh13Client.js';
 
@@ -776,6 +777,35 @@ export function BillingWorkspacePage() {
                 }}
               >
                 Capture Storage Snapshot
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={runActionPending}
+                onClick={async () => {
+                  try {
+                    setRunActionPending(true);
+                    const res = await rerateAllHeldEvents({
+                      ...(warehouseFilter ? { warehouseId: warehouseFilter } : {}),
+                      ...(clientFilter ? { clientId: clientFilter } : {}),
+                    });
+                    pushToast({
+                      tone: 'success',
+                      title: 'Held Events Re-Rated',
+                      description: `Scanned ${res.scanned}: ${res.reratedCount} rated, ${res.stillHeldCount} still awaiting rate rules.`,
+                    });
+                    await loadEvents();
+                  } catch (err) {
+                    pushToast({
+                      tone: 'danger',
+                      title: 'Re-Rate Failed',
+                      description: err instanceof Error ? err.message : 'Failed to re-rate held events',
+                    });
+                  } finally {
+                    setRunActionPending(false);
+                  }
+                }}
+              >
+                Re-Rate Held Events
               </Button>
               <Button
                 onClick={() => {

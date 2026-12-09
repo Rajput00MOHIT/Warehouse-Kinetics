@@ -33,6 +33,8 @@ import {
   createBillingAdjustment,
   getBillingStatement,
   rejectBillingAdjustment,
+  sendStatementReminder,
+  updateStatementPaymentStatus,
 } from '../../services/wh13Client.js';
 
 const STMT_STATUS_TONE: Record<BillingStatementStatus, 'neutral' | 'info' | 'success'> = {
@@ -341,6 +343,60 @@ export function StatementDetailPage() {
           <Button variant="secondary" onClick={() => void loadStatement()}>
             Refresh
           </Button>
+          {statement.status === 'finalized' && statement.paymentStatus !== 'paid' && canPrepare ? (
+            <Button
+              variant="secondary"
+              disabled={actionPending}
+              onClick={async () => {
+                try {
+                  setActionPending(true);
+                  const res = await sendStatementReminder(statement.id);
+                  setStatement(res.statement);
+                  pushToast({
+                    tone: 'success',
+                    title: 'Payment Reminder Sent',
+                    description: res.recipientEmail
+                      ? `Reminder #${res.statement.reminderCount ?? 1} queued to ${res.recipientEmail} (${res.emailStatus}).`
+                      : `Portal reminder #${res.statement.reminderCount ?? 1} recorded (no client billing email on file).`,
+                  });
+                } catch (err) {
+                  pushToast({
+                    tone: 'danger',
+                    title: 'Reminder Failed',
+                    description: err instanceof Error ? err.message : 'Unable to send reminder',
+                  });
+                } finally {
+                  setActionPending(false);
+                }
+              }}
+            >
+              Send Reminder
+            </Button>
+          ) : null}
+          {statement.status === 'finalized' && statement.paymentStatus !== 'paid' && canApprove ? (
+            <Button
+              variant="secondary"
+              disabled={actionPending}
+              onClick={async () => {
+                try {
+                  setActionPending(true);
+                  const updated = await updateStatementPaymentStatus(statement.id, 'paid');
+                  setStatement(updated);
+                  pushToast({ tone: 'success', title: 'Marked as Paid' });
+                } catch (err) {
+                  pushToast({
+                    tone: 'danger',
+                    title: 'Update Failed',
+                    description: err instanceof Error ? err.message : 'Unable to update payment status',
+                  });
+                } finally {
+                  setActionPending(false);
+                }
+              }}
+            >
+              Mark Paid
+            </Button>
+          ) : null}
           {canPrepare ? (
             <Button
               onClick={() => {
@@ -370,9 +426,27 @@ export function StatementDetailPage() {
         <div className="grid grid-cols-2 gap-4 rounded-lg border border-slate-800 bg-slate-900/40 p-4 md:grid-cols-6">
           <div>
             <div className="text-xs text-slate-400">Status</div>
-            <div className="mt-1">
+            <div className="mt-1 flex flex-wrap gap-1">
               <StatusBadge tone={STMT_STATUS_TONE[statement.status]}>{statement.status}</StatusBadge>
+              {statement.status === 'finalized' && statement.paymentStatus ? (
+                <StatusBadge
+                  tone={
+                    statement.paymentStatus === 'paid'
+                      ? 'success'
+                      : statement.paymentStatus === 'partially_paid'
+                        ? 'warning'
+                        : 'danger'
+                  }
+                >
+                  {statement.paymentStatus.replace('_', ' ')}
+                </StatusBadge>
+              ) : null}
             </div>
+            {statement.dueDateUtc ? (
+              <div className="mt-1 text-xs text-slate-400">
+                Due: {statement.dueDateUtc.slice(0, 10)} · Reminders: {statement.reminderCount ?? 0}
+              </div>
+            ) : null}
           </div>
           <div>
             <div className="text-xs text-slate-400">Charges Subtotal</div>

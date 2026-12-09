@@ -36,6 +36,7 @@ import {
   claimPackTask,
   completePackTask,
   createPackPackage,
+  getCartonRecommendation,
   getPackTask,
   listPackExceptions,
   listPackingOperators,
@@ -45,6 +46,7 @@ import {
   sealPackPackage,
   startPackTask,
   voidPackPackage,
+  type CartonizationRecommendation,
   type PackingOperatorOption,
 } from '../../services/wh10Client.js';
 
@@ -140,6 +142,7 @@ export function PackTaskDetailPage() {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cartonRec, setCartonRec] = useState<CartonizationRecommendation | null>(null);
 
   const loadAll = useCallback(async () => {
     if (!taskId) return;
@@ -152,6 +155,9 @@ export function PackTaskDetailPage() {
       ]);
       setTask(t);
       setExceptions(excRes.items);
+      getCartonRecommendation(taskId)
+        .then(setCartonRec)
+        .catch(() => setCartonRec(null));
       if (canManage) {
         listPackingOperators(t.warehouseId)
           .then((res) => setOperators(res.items))
@@ -759,6 +765,56 @@ export function PackTaskDetailPage() {
             <DataTable columns={lineColumns} rows={lines} getRowKey={(l) => l.id} />
           )}
         </section>
+
+        {cartonRec && cartonRec.recommendedBoxes.length > 0 ? (
+          <section className="rounded-lg border border-blue-200 bg-blue-50/40 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Smart 3D Cartonization Recommendation ({cartonRec.recommendedBoxes.length} box{cartonRec.recommendedBoxes.length === 1 ? '' : 'es'})
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Total items: {cartonRec.totalItems} · Total volume: {cartonRec.totalVolumeCm3} cm³ · Est. item weight: {cartonRec.totalWeightKg} kg
+                  {cartonRec.missingDimensionsSkus.length > 0
+                    ? ` · Default 10×10×10 cm used for: ${cartonRec.missingDimensionsSkus.join(', ')}`
+                    : ''}
+                </p>
+              </div>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2">
+              {cartonRec.recommendedBoxes.map((box) => (
+                <div key={box.boxIndex} className="rounded-md border border-slate-200 bg-white p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-semibold text-slate-900">
+                        Box #{box.boxIndex}: {box.boxName}
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        {box.lengthCm}×{box.widthCm}×{box.heightCm} cm · Fill: {box.volumeUtilizationPct}% · Est. Gross: {box.estimatedWeightKg} kg
+                      </div>
+                    </div>
+                    {canExecute && task.status === 'in_progress' ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          setCartonTypeCode(box.cartonTypeCode);
+                          setCreatePkgError(null);
+                          setCreatePkgOpen(true);
+                        }}
+                      >
+                        Use Box
+                      </Button>
+                    ) : null}
+                  </div>
+                  <div className="text-xs text-slate-600">
+                    {box.items.map((it) => `${it.sku} ×${it.quantity}`).join(', ')}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
 
         <section className="space-y-3">
           <div className="flex items-center justify-between">

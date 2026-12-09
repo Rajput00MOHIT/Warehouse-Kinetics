@@ -147,7 +147,13 @@ export function InboundDetailPage() {
     if (eligibleRcv.length === 1 && !receivingLocationId) {
       setReceivingLocationId(eligibleRcv[0]!.id);
     }
-  }, [receivingLocationId]);
+    const eligibleQuarantine = merged.filter(
+      (l) => l.status === 'active' && l.locationType === 'quarantine',
+    );
+    if (eligibleQuarantine.length > 0 && !quarantineLocationId) {
+      setQuarantineLocationId(eligibleQuarantine[0]!.id);
+    }
+  }, [receivingLocationId, quarantineLocationId]);
 
   const loadOrder = useCallback(async () => {
     if (!inboundId) return;

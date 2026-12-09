@@ -30,6 +30,7 @@ import {
   getCarrierRateQuotes,
   getShipmentCarrierBooking,
   listCarrierAccounts,
+  rateShopCarrierShipment,
   syncCarrierBookingTracking,
   type CarrierLabelResponse,
 } from '../../services/carrierClient.js';
@@ -460,6 +461,40 @@ export function CarrierBookingPanel({
               onClick={() => void handleFetchQuotes(selectedAccountId, weightKg)}
             >
               {quotesLoading ? 'Quoting...' : 'Refresh Quotes'}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={quotesLoading || activeAccounts.length === 0}
+              onClick={async () => {
+                try {
+                  const parsedWt = Number(weightKg);
+                  const ranked = await rateShopCarrierShipment(
+                    shipmentId,
+                    Number.isFinite(parsedWt) && parsedWt > 0 ? parsedWt : 1.5,
+                  );
+                  if (ranked[0]) {
+                    setSelectedAccountId(ranked[0].carrierAccountId);
+                    setSelectedServiceCode(ranked[0].serviceCode);
+                    setQuotes(ranked);
+                    pushToast({
+                      tone: 'success',
+                      title: 'Best Rate Selected',
+                      description: `${ranked[0].accountLabel} · ${ranked[0].serviceName} (${ranked[0].currency} ${ranked[0].quotedRate.toFixed(2)})`,
+                    });
+                  } else {
+                    pushToast({ tone: 'info', title: 'No carrier quotes returned' });
+                  }
+                } catch (err) {
+                  pushToast({
+                    tone: 'danger',
+                    title: 'Rate-Shop Failed',
+                    description: err instanceof ApiClientError ? err.message : 'Unable to rate-shop',
+                  });
+                }
+              }}
+            >
+              Best Rate
             </Button>
           </div>
 

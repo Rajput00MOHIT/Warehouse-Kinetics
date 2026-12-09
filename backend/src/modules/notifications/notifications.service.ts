@@ -21,6 +21,35 @@ export interface NotificationProviderAdapter {
   }): Promise<NotificationDeliveryResult>;
 }
 
+export interface EmailProviderStatus {
+  configured: boolean;
+  provider: 'resend' | 'brevo' | 'email_relay' | 'dev_outbox' | 'unconfigured';
+  fromEmail: string;
+  details: string;
+}
+
+export function getEmailProviderStatus(): EmailProviderStatus {
+  const fromEmail = process.env.EMAIL_FROM?.trim() || 'noreply@warehousekinetics.local';
+  if (process.env.RESEND_API_KEY?.trim()) {
+    return { configured: true, provider: 'resend', fromEmail, details: 'Resend API (Free tier: 3,000 emails/mo)' };
+  }
+  if (process.env.BREVO_API_KEY?.trim()) {
+    return { configured: true, provider: 'brevo', fromEmail, details: 'Brevo API (Free tier: 300 emails/day)' };
+  }
+  if (process.env.EMAIL_RELAY_URL?.trim()) {
+    return { configured: true, provider: 'email_relay', fromEmail, details: `HTTP Email Relay (${process.env.EMAIL_RELAY_URL.trim()})` };
+  }
+  if (process.env.EMAIL_DEV_OUTBOX === 'true') {
+    return { configured: true, provider: 'dev_outbox', fromEmail, details: 'Built-in Local Dev Outbox (captured in notification_outbox)' };
+  }
+  return {
+    configured: false,
+    provider: 'unconfigured',
+    fromEmail,
+    details: 'Set RESEND_API_KEY, BREVO_API_KEY, EMAIL_RELAY_URL, or EMAIL_DEV_OUTBOX=true.',
+  };
+}
+
 class ConfiguredExternalProviderAdapter implements NotificationProviderAdapter {
   constructor(public readonly channel: 'email' | 'sms' | 'push') {}
 
@@ -31,27 +60,87 @@ class ConfiguredExternalProviderAdapter implements NotificationProviderAdapter {
     payload: Record<string, unknown>;
   }): Promise<NotificationDeliveryResult> {
     if (this.channel === 'email') {
+      const fromEmail = process.env.EMAIL_FROM?.trim() || 'noreply@warehousekinetics.local';
+      const fromName = process.env.EMAIL_FROM_NAME?.trim() || 'Warehouse Kinetics WMS';
+      const subject = params.subject ?? 'Warehouse Kinetics Notification';
+      const htmlBody = typeof params.payload.html === 'string'
+        ? params.payload.html
+        : `<div style="font-family:sans-serif;line-height:1.5"><h3>${subject}</h3><p>${params.body.replace(/\n/g, '<br/>')}</p></div>`;
+
+      const resendKey = process.env.RESEND_API_KEY?.trim();
+      if (resendKey && params.recipientAddress) {
+        const res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${resendKey}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: `${fromName} <${fromEmail}>`,
+            to: [params.recipientAddress],
+            subject,
+            text: params.body,
+            html: htmlBody,
+          }),
+        });
+        return res.ok
+          ? { status: 'sent', provider: 'resend', responseCode: String(res.status) }
+          : { status: 'failed', provider: 'resend', responseCode: String(res.status), errorMessage: `HTTP ${res.status}` };
+      }
+
+      const brevoKey = process.env.BREVO_API_KEY?.trim();
+      if (brevoKey && params.recipientAddress) {
+        const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: {
+            'api-key': brevoKey,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            sender: { name: fromName, email: fromEmail },
+            to: [{ email: params.recipientAddress }],
+            subject,
+            textContent: params.body,
+            htmlContent: htmlBody,
+          }),
+        });
+        return res.ok
+          ? { status: 'sent', provider: 'brevo', responseCode: String(res.status) }
+          : { status: 'failed', provider: 'brevo', responseCode: String(res.status), errorMessage: `HTTP ${res.status}` };
+      }
+
       const relayUrl = process.env.EMAIL_RELAY_URL?.trim();
-      if (!relayUrl) {
+      if (relayUrl) {
+        const res = await fetch(relayUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            from: fromEmail,
+            to: params.recipientAddress,
+            subject,
+            body: params.body,
+            html: htmlBody,
+            payload: params.payload,
+          }),
+        });
+        return res.ok
+          ? { status: 'sent', provider: 'smtp_relay', responseCode: String(res.status) }
+          : { status: 'failed', provider: 'smtp_relay', responseCode: String(res.status), errorMessage: `HTTP ${res.status}` };
+      }
+
+      if (process.env.EMAIL_DEV_OUTBOX === 'true') {
         return {
-          status: 'skipped_unconfigured',
-          provider: 'smtp_relay',
-          errorMessage: 'External email provider not configured (set EMAIL_RELAY_URL).',
+          status: 'sent',
+          provider: 'dev_outbox',
+          responseCode: '200',
         };
       }
-      const res = await fetch(relayUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          to: params.recipientAddress,
-          subject: params.subject,
-          body: params.body,
-          payload: params.payload,
-        }),
-      });
-      return res.ok
-        ? { status: 'sent', provider: 'smtp_relay', responseCode: String(res.status) }
-        : { status: 'failed', provider: 'smtp_relay', responseCode: String(res.status), errorMessage: `HTTP ${res.status}` };
+
+      return {
+        status: 'skipped_unconfigured',
+        provider: 'smtp_relay',
+        errorMessage: 'External email provider not configured (set RESEND_API_KEY, BREVO_API_KEY, EMAIL_RELAY_URL, or EMAIL_DEV_OUTBOX=true).',
+      };
     }
 
     if (this.channel === 'sms') {

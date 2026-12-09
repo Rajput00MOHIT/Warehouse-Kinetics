@@ -52,6 +52,7 @@ import { registerCountGovernanceRoutes } from './modules/countGovernance/countGo
 import { registerOrderPromiseRoutes } from './modules/orderPromise/orderPromise.routes.js';
 import { registerAdvancedPickingRoutes } from './modules/wh09/advancedPicking.routes.js';
 import { registerSupplierReturnRoutes } from './modules/supplierReturns/supplierReturns.routes.js';
+import { registerVasRoutes } from './modules/vas/vas.routes.js';
 import { registerSchedulerRoutes } from './modules/scheduler/scheduler.routes.js';
 import { SchedulerService } from './modules/scheduler/scheduler.service.js';
 import { AppError, formatErrorEnvelope } from './utils/errors.js';
@@ -253,6 +254,7 @@ export async function buildApp(
   registerOrderPromiseRoutes(app, pool);
   registerAdvancedPickingRoutes(app, pool);
   registerSupplierReturnRoutes(app, pool);
+  registerVasRoutes(app, pool);
 
   const scheduler = pool ? new SchedulerService(pool, config, app.log) : null;
   registerSchedulerRoutes(app, scheduler);

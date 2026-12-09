@@ -871,11 +871,34 @@ export class Wh04Service {
       }
 
       if ((input.damagedQty ?? 0) > 0 && !receipt.quarantineLocationId) {
-        throw new AppError({
-          statusCode: 409,
-          code: 'CONFLICT',
-          message: 'Receipt must have a quarantineLocationId configured to record damaged quantities.',
-        });
+        const fallbackQRes = await tx.query<{ id: string }>(
+          `SELECT id
+           FROM locations
+           WHERE warehouse_id = $1
+             AND location_type = 'quarantine'
+             AND status = 'active'
+           ORDER BY location_code ASC
+           LIMIT 1`,
+          [receipt.warehouseId],
+        );
+        const fallbackQId = fallbackQRes.rows[0]?.id;
+        if (fallbackQId) {
+          await tx.query(
+            `UPDATE receipts
+             SET quarantine_location_id = $2,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = $1`,
+            [receipt.id, fallbackQId],
+          );
+          receipt.quarantineLocationId = fallbackQId;
+        } else {
+          throw new AppError({
+            statusCode: 409,
+            code: 'CONFLICT',
+            message:
+              'No active Quarantine location is configured for this warehouse. Create a Quarantine location in Warehouses → Locations first.',
+          });
+        }
       }
 
       // Validate product

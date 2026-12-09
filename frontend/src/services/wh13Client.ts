@@ -168,3 +168,31 @@ export async function rejectBillingAdjustment(
     body: JSON.stringify(input),
   });
 }
+
+export async function sendStatementReminder(
+  statementId: string,
+): Promise<{ statement: BillingStatement; emailStatus: string; recipientEmail: string | null }> {
+  return apiFetch(`/api/v1/billing/statements/${statementId}/remind`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export async function updateStatementPaymentStatus(
+  statementId: string,
+  paymentStatus: 'unpaid' | 'partially_paid' | 'paid',
+): Promise<BillingStatement> {
+  return apiFetch(`/api/v1/billing/statements/${statementId}/payment-status`, {
+    method: 'POST',
+    body: JSON.stringify({ paymentStatus }),
+  });
+}
+
+export async function rerateAllHeldEvents(
+  filter?: { clientId?: string; warehouseId?: string },
+): Promise<{ scanned: number; reratedCount: number; stillHeldCount: number }> {
+  return apiFetch('/api/v1/billing/events/rerate-held', {
+    method: 'POST',
+    body: JSON.stringify(filter ?? {}),
+  });
+}

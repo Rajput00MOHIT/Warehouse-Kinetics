@@ -5,6 +5,10 @@ import { withTransaction, type DbPool } from '../../db/connection.js';
 import type { RequestPrincipal } from '../../middleware/auth.js';
 import { AppError } from '../../utils/errors.js';
 import { ReplenishmentService } from '../replenishment/replenishment.service.js';
+import { CarrierService } from '../carrier/carrier.service.js';
+import { OrderPromiseService } from '../orderPromise/orderPromise.service.js';
+import { SlottingService } from '../slotting/slotting.service.js';
+import { WaveService } from '../wave/wave.service.js';
 import type { AuditActorContext } from '../wh01/wh01.service.js';
 import { Wh13Service } from '../wh13/wh13.service.js';
 import { Wh15Service } from '../wh15/wh15.service.js';
@@ -76,6 +80,10 @@ export class SchedulerService {
   private readonly wh15Service: Wh15Service;
   private readonly wh13Service: Wh13Service;
   private readonly replenishmentService: ReplenishmentService;
+  private readonly orderPromiseService: OrderPromiseService;
+  private readonly waveService: WaveService;
+  private readonly slottingService: SlottingService;
+  private readonly carrierService: CarrierService;
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
 
@@ -89,6 +97,10 @@ export class SchedulerService {
     this.wh15Service = new Wh15Service(pool, config);
     this.wh13Service = new Wh13Service(pool);
     this.replenishmentService = new ReplenishmentService(pool);
+    this.orderPromiseService = new OrderPromiseService(pool);
+    this.waveService = new WaveService(pool);
+    this.slottingService = new SlottingService(pool);
+    this.carrierService = new CarrierService(pool, config);
   }
 
   public start(tickMs = 30_000): void {
@@ -122,6 +134,30 @@ export class SchedulerService {
        ORDER BY job_key ASC`,
     );
     return res.rows.map(mapJobRow);
+  }
+
+  public async updateJobConfig(
+    jobKey: string,
+    patch: { enabled?: boolean | undefined; intervalMs?: number | undefined },
+  ): Promise<ScheduledJobRecord> {
+    const res = await this.pool.query<ScheduledJobRow>(
+      `UPDATE scheduled_jobs
+       SET enabled = COALESCE($2, enabled),
+           interval_ms = COALESCE($3, interval_ms),
+           updated_at = NOW()
+       WHERE job_key = $1
+       RETURNING job_key, description, interval_ms, enabled, next_run_at, last_run_at,
+                 last_status, last_error, last_duration_ms, last_result, run_count`,
+      [jobKey, patch.enabled ?? null, patch.intervalMs ?? null],
+    );
+    if (!res.rows[0]) {
+      throw new AppError({
+        statusCode: 404,
+        code: 'NOT_FOUND',
+        message: `Scheduled job '${jobKey}' not found.`,
+      });
+    }
+    return mapJobRow(res.rows[0]);
   }
 
   public async runJobNow(jobKey: string): Promise<ScheduledJobRecord> {
@@ -338,6 +374,102 @@ export class SchedulerService {
              AND expiry_date <= CURRENT_DATE + INTERVAL '30 days'`,
         );
         return { expiringLotsCount: Number(res.rows[0]?.cnt ?? 0) };
+      }
+
+      case 'wh13.overdue_invoice_reminders': {
+        return this.wh13Service.processOverdueStatementReminders(actor);
+      }
+
+      case 'wh13.auto_rerate_held': {
+        return this.wh13Service.rerateAllHeldEvents(SYSTEM_PRINCIPAL, {}, actor);
+      }
+
+      case 'wh13.auto_billing_run': {
+        return this.wh13Service.runScheduledMonthlyBilling(actor);
+      }
+
+      case 'wh08.auto_promise_eval': {
+        const whs = await this.pool.query<{ id: string }>(
+          `SELECT id FROM warehouses WHERE status = 'active'`,
+        );
+        let evaluatedTotal = 0;
+        let readyTotal = 0;
+        for (const wh of whs.rows) {
+          try {
+            const res = await this.orderPromiseService.reEvaluateDeferredOrders(
+              wh.id,
+              SYSTEM_PRINCIPAL,
+              actor,
+            );
+            evaluatedTotal += res.evaluatedCount;
+            readyTotal += res.readyCount;
+          } catch {
+            // Continue remaining warehouses
+          }
+        }
+        return { warehousesScanned: whs.rows.length, evaluatedTotal, readyTotal };
+      }
+
+      case 'wh09.auto_wave_release': {
+        const whs = await this.pool.query<{ id: string }>(
+          `SELECT id FROM warehouses WHERE status = 'active'`,
+        );
+        const waveNumbers: string[] = [];
+        for (const wh of whs.rows) {
+          const eligibleOrders = await this.pool.query<{ id: string }>(
+            `SELECT o.id
+             FROM outbound_orders o
+             WHERE o.warehouse_id = $1
+               AND o.status = 'allocated'
+               AND NOT EXISTS (
+                 SELECT 1 FROM pick_wave_orders pwo
+                 JOIN pick_waves pw ON pw.id = pwo.wave_id
+                 WHERE pwo.order_id = o.id AND pw.status <> 'cancelled'
+               )
+             ORDER BY o.priority_score DESC NULLS LAST, o.created_at ASC
+             LIMIT 25`,
+            [wh.id],
+          );
+          if (eligibleOrders.rows.length < 2) continue;
+          try {
+            const wave = await this.waveService.createWave(
+              SYSTEM_PRINCIPAL,
+              {
+                warehouseId: wh.id,
+                waveType: 'batch',
+                priority: 'normal',
+                notes: 'Auto-created by wh09.auto_wave_release scheduler',
+                orders: eligibleOrders.rows.map((r) => ({ orderId: r.id })),
+              },
+              actor,
+            );
+            await this.waveService.releaseWave(SYSTEM_PRINCIPAL, wave.id, actor);
+            waveNumbers.push(wave.waveNumber);
+          } catch {
+            // Skip if orders lack stock/wave eligibility
+          }
+        }
+        return { warehousesScanned: whs.rows.length, wavesReleased: waveNumbers.length, waveNumbers };
+      }
+
+      case 'wh07.auto_slotting_rebalance': {
+        const whs = await this.pool.query<{ id: string }>(
+          `SELECT id FROM warehouses WHERE status = 'active'`,
+        );
+        let recommendationsGenerated = 0;
+        for (const wh of whs.rows) {
+          try {
+            const res = await this.slottingService.runAnalysis(SYSTEM_PRINCIPAL, wh.id, actor);
+            recommendationsGenerated += res.recommendations.length;
+          } catch {
+            // Continue remaining warehouses
+          }
+        }
+        return { warehousesAnalyzed: whs.rows.length, recommendationsGenerated };
+      }
+
+      case 'carrier.tracking_sync': {
+        return this.carrierService.syncAllActiveTracking();
       }
 
       default:

@@ -68,6 +68,7 @@ import { CycleCountDetailPage } from '../features/inventory/CycleCountDetailPage
 import { MovementsWorkspacePage } from '../features/movements/MovementsWorkspacePage.js';
 import { MovementTaskDetailPage } from '../features/movements/MovementTaskDetailPage.js';
 import { SlottingWorkspacePage } from '../features/slotting/SlottingWorkspacePage.js';
+import { VasWorkspacePage } from '../features/vas/VasWorkspacePage.js';
 import { ReplenishmentWorkspacePage } from '../features/replenishment/ReplenishmentWorkspacePage.js';
 import { WorkOrchestrationPage } from '../features/work/WorkOrchestrationPage.js';
 import { ConsolidationWorkspacePage } from '../features/consolidation/ConsolidationWorkspacePage.js';
@@ -325,6 +326,14 @@ export function App() {
                 element={
                   <ProtectedRoute allowedRoles={WH07_NAV_ROLES}>
                     <SlottingWorkspacePage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/vas"
+                element={
+                  <ProtectedRoute allowedRoles={WH06_NAV_ROLES}>
+                    <VasWorkspacePage />
                   </ProtectedRoute>
                 }
               />

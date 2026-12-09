@@ -192,3 +192,27 @@ export async function listPackingOperators(
   const qs = new URLSearchParams({ warehouseId });
   return apiFetch(`/api/v1/packing/operators?${qs.toString()}`);
 }
+
+export interface CartonizationRecommendation {
+  totalItems: number;
+  totalVolumeCm3: number;
+  totalWeightKg: number;
+  missingDimensionsSkus: string[];
+  recommendedBoxes: Array<{
+    boxIndex: number;
+    templateId: string;
+    boxName: string;
+    cartonTypeCode: string;
+    lengthCm: number;
+    widthCm: number;
+    heightCm: number;
+    tareWeightKg: number;
+    estimatedWeightKg: number;
+    volumeUtilizationPct: number;
+    items: Array<{ productId: string; sku: string; productName: string; quantity: number }>;
+  }>;
+}
+
+export async function getCartonRecommendation(taskId: string): Promise<CartonizationRecommendation> {
+  return apiFetch(`/api/v1/packing/tasks/${taskId}/cartonize`);
+}

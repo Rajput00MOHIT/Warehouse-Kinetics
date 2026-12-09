@@ -25,6 +25,10 @@ import { ScanProductLookupPage } from '../features/products/ScanProductLookupPag
 import { ScanLocationCheckPage } from '../features/capacity/ScanLocationCheckPage.js';
 import { ScanInboundPalletizePage } from '../features/inboundOps/ScanInboundPalletizePage.js';
 import { ScanDispatchPage } from '../features/dispatch/ScanDispatchPage.js';
+import { ScanGatePage } from '../features/gate/ScanGatePage.js';
+import { ScanDamagePage } from '../features/damage/ScanDamagePage.js';
+import { ScanEquipmentPage } from '../features/equipment/ScanEquipmentPage.js';
+import { ScanLabourPage } from '../features/labour/ScanLabourPage.js';
 
 export function App() {
   return (
@@ -126,6 +130,38 @@ export function App() {
               element={
                 <ProtectedRoute allowedRoles={WH11_EXECUTE_ROLES}>
                   <ScanDispatchPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/gate"
+              element={
+                <ProtectedRoute>
+                  <ScanGatePage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/damage"
+              element={
+                <ProtectedRoute>
+                  <ScanDamagePage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/equipment"
+              element={
+                <ProtectedRoute>
+                  <ScanEquipmentPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/labour"
+              element={
+                <ProtectedRoute>
+                  <ScanLabourPage />
                 </ProtectedRoute>
               }
             />

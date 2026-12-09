@@ -112,6 +112,28 @@ export function registerWh13Routes(app: FastifyInstance, pool: DbPool | null): v
     },
   );
 
+  app.post(
+    '/api/v1/billing/events/rerate-held',
+    { preHandler: requireRole(WH13_PREPARE_ROLES) },
+    async (request) => {
+      const body = z
+        .object({
+          clientId: UuidSchema.optional(),
+          warehouseId: UuidSchema.optional(),
+        })
+        .parse(request.body ?? {});
+      const data = await service.rerateAllHeldEvents(
+        request.principal!,
+        {
+          ...(body.clientId ? { clientId: body.clientId } : {}),
+          ...(body.warehouseId ? { warehouseId: body.warehouseId } : {}),
+        },
+        getActor(request),
+      );
+      return { success: true, data, meta: buildMeta(request) };
+    },
+  );
+
   app.get(
     '/api/v1/billing/runs',
     { preHandler: requireRole(WH13_READ_ROLES) },
@@ -220,6 +242,32 @@ export function registerWh13Routes(app: FastifyInstance, pool: DbPool | null): v
     async (request) => {
       const { statementId } = z.object({ statementId: UuidSchema }).parse(request.params);
       const data = await service.getStatementById(request.principal!, statementId);
+      return { success: true, data, meta: buildMeta(request) };
+    },
+  );
+
+  app.post(
+    '/api/v1/billing/statements/:statementId/remind',
+    { preHandler: requireRole(WH13_PREPARE_ROLES) },
+    async (request) => {
+      const { statementId } = z.object({ statementId: UuidSchema }).parse(request.params);
+      const data = await service.sendStatementReminder(request.principal!, statementId, getActor(request));
+      return { success: true, data, meta: buildMeta(request) };
+    },
+  );
+
+  app.post(
+    '/api/v1/billing/statements/:statementId/payment-status',
+    { preHandler: requireRole(WH13_APPROVE_ROLES) },
+    async (request) => {
+      const { statementId } = z.object({ statementId: UuidSchema }).parse(request.params);
+      const body = z.object({ paymentStatus: z.enum(['unpaid', 'partially_paid', 'paid']) }).parse(request.body);
+      const data = await service.updateStatementPaymentStatus(
+        request.principal!,
+        statementId,
+        body.paymentStatus,
+        getActor(request),
+      );
       return { success: true, data, meta: buildMeta(request) };
     },
   );
