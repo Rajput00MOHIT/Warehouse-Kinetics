@@ -244,9 +244,14 @@ export class AuthService {
         channels: ['email'],
         recipientUserId: user.id,
         recipientAddress: user.email,
-        subject: 'Warehouse Kinetics — Password Reset Request',
-        body: `Hello ${user.full_name},\n\nWe received a request to reset your Warehouse Kinetics password.\n\nReset Link: ${resetUrl}\nReset Token: ${rawToken}\nExpires: ${expiresAt}\n\nIf you did not request this, you can safely ignore this email.`,
-        payload: { userId: user.id, expiresAt, resetUrl },
+        subject: 'Warehouse Kinetics — Reset Your Password',
+        body: `Hello ${user.full_name},\n\nWe received a request to reset your Warehouse Kinetics password.\n\nClick this link to choose a new password (valid for 60 minutes):\n${resetUrl}\n\nIf you did not request this, you can safely ignore this email.`,
+        payload: {
+          userId: user.id,
+          expiresAt,
+          resetUrl,
+          html: `<div style="font-family:sans-serif;line-height:1.6;color:#1e293b"><h3>Reset Your Password</h3><p>Hello ${user.full_name},</p><p>We received a request to reset your Warehouse Kinetics password. Click the button below to choose a new password (valid for 60 minutes):</p><p style="margin:20px 0"><a href="${resetUrl}" style="background:#2563eb;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">Reset Password</a></p><p style="font-size:12px;color:#64748b">If you did not request this, you can safely ignore this email.</p></div>`,
+        },
       });
     } catch {
       // Non-blocking email dispatch

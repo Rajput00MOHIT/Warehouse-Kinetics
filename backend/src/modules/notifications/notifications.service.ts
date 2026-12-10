@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import nodemailer from 'nodemailer';
 import type { DbPool } from '../../db/connection.js';
 import { AppError } from '../../utils/errors.js';
 
@@ -23,13 +24,21 @@ export interface NotificationProviderAdapter {
 
 export interface EmailProviderStatus {
   configured: boolean;
-  provider: 'resend' | 'brevo' | 'email_relay' | 'dev_outbox' | 'unconfigured';
+  provider: 'smtp' | 'resend' | 'brevo' | 'email_relay' | 'dev_outbox' | 'unconfigured';
   fromEmail: string;
   details: string;
 }
 
 export function getEmailProviderStatus(): EmailProviderStatus {
-  const fromEmail = process.env.EMAIL_FROM?.trim() || 'noreply@warehousekinetics.local';
+  const fromEmail = process.env.EMAIL_FROM?.trim() || process.env.SMTP_USER?.trim() || 'noreply@warehousekinetics.local';
+  if (process.env.SMTP_HOST?.trim() && process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim()) {
+    return {
+      configured: true,
+      provider: 'smtp',
+      fromEmail,
+      details: `SMTP (${process.env.SMTP_HOST.trim()}:${process.env.SMTP_PORT?.trim() || '465'})`,
+    };
+  }
   if (process.env.RESEND_API_KEY?.trim()) {
     return { configured: true, provider: 'resend', fromEmail, details: 'Resend API (Free tier: 3,000 emails/mo)' };
   }
@@ -40,13 +49,13 @@ export function getEmailProviderStatus(): EmailProviderStatus {
     return { configured: true, provider: 'email_relay', fromEmail, details: `HTTP Email Relay (${process.env.EMAIL_RELAY_URL.trim()})` };
   }
   if (process.env.EMAIL_DEV_OUTBOX === 'true') {
-    return { configured: true, provider: 'dev_outbox', fromEmail, details: 'Built-in Local Dev Outbox (captured in notification_outbox)' };
+    return { configured: true, provider: 'dev_outbox', fromEmail, details: 'Built-in Local Dev Outbox (captured in notification_outbox — configure SMTP_HOST/USER/PASS or BREVO_API_KEY for real inbox delivery)' };
   }
   return {
     configured: false,
     provider: 'unconfigured',
     fromEmail,
-    details: 'Set RESEND_API_KEY, BREVO_API_KEY, EMAIL_RELAY_URL, or EMAIL_DEV_OUTBOX=true.',
+    details: 'Set SMTP_HOST/USER/PASS (Gmail App Password), BREVO_API_KEY, RESEND_API_KEY, EMAIL_RELAY_URL, or EMAIL_DEV_OUTBOX=true.',
   };
 }
 
@@ -60,12 +69,37 @@ class ConfiguredExternalProviderAdapter implements NotificationProviderAdapter {
     payload: Record<string, unknown>;
   }): Promise<NotificationDeliveryResult> {
     if (this.channel === 'email') {
-      const fromEmail = process.env.EMAIL_FROM?.trim() || 'noreply@warehousekinetics.local';
+      const fromEmail = process.env.EMAIL_FROM?.trim() || process.env.SMTP_USER?.trim() || 'noreply@warehousekinetics.local';
       const fromName = process.env.EMAIL_FROM_NAME?.trim() || 'Warehouse Kinetics WMS';
       const subject = params.subject ?? 'Warehouse Kinetics Notification';
       const htmlBody = typeof params.payload.html === 'string'
         ? params.payload.html
         : `<div style="font-family:sans-serif;line-height:1.5"><h3>${subject}</h3><p>${params.body.replace(/\n/g, '<br/>')}</p></div>`;
+
+      const smtpHost = process.env.SMTP_HOST?.trim();
+      const smtpUser = process.env.SMTP_USER?.trim();
+      const smtpPass = process.env.SMTP_PASS?.trim();
+      if (smtpHost && smtpUser && smtpPass && params.recipientAddress) {
+        const port = Number(process.env.SMTP_PORT?.trim() || '465');
+        const transporter = nodemailer.createTransport({
+          host: smtpHost,
+          port,
+          secure: port === 465,
+          auth: { user: smtpUser, pass: smtpPass },
+        });
+        const info = await transporter.sendMail({
+          from: `${fromName} <${fromEmail}>`,
+          to: params.recipientAddress,
+          subject,
+          text: params.body,
+          html: htmlBody,
+        });
+        return {
+          status: 'sent',
+          provider: 'smtp',
+          responseCode: info.messageId || '250',
+        };
+      }
 
       const resendKey = process.env.RESEND_API_KEY?.trim();
       if (resendKey && params.recipientAddress) {
@@ -418,7 +452,7 @@ export class NotificationsService {
     const pool = this.requirePool();
     const res = await pool.query(
       `SELECT id, idempotency_key, event_type, channel, recipient_user_id, recipient_address,
-              subject, status, attempts, last_error, sent_at, created_at
+              subject, body, status, attempts, last_error, sent_at, created_at
        FROM notification_outbox
        ORDER BY created_at DESC
        LIMIT $1`,

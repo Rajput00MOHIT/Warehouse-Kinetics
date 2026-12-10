@@ -69,7 +69,9 @@ import {
 } from '@ops/contracts';
 import { Breadcrumbs, Button, IconButton, StatusBadge, cn, type BreadcrumbItem } from '@ops/ui';
 import { useAuth } from '../app/AuthContext.js';
+import { useClientContext } from '../app/ClientContext.js';
 import { useWarehouse } from '../app/WarehouseContext.js';
+import { OperationalGuidanceTrigger } from '../components/guidance/OperationalGuidanceTrigger.js';
 
 interface AppShellProps {
   title: string;
@@ -451,6 +453,7 @@ export function AppShell({
 }: AppShellProps) {
   const { user, logout, hasAnyRole } = useAuth();
   const { warehouses, selectedWarehouseId, setSelectedWarehouseId } = useWarehouse();
+  const clientCtx = useClientContext();
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
@@ -663,7 +666,7 @@ export function AppShell({
                 value={selectedWarehouseId}
                 onChange={(e) => setSelectedWarehouseId(e.target.value)}
                 className="ops-select app-header-scope"
-                style={{ maxWidth: 210, height: 32, fontSize: 'var(--text-xs)' }}
+                style={{ maxWidth: 190, height: 32, fontSize: 'var(--text-xs)' }}
               >
                 {warehouses.map((w) => (
                   <option key={w.id} value={w.id}>
@@ -683,6 +686,22 @@ export function AppShell({
                   {scopeLabel}
                 </StatusBadge>
               </span>
+            ) : null}
+            {clientCtx && clientCtx.clients.length > 0 ? (
+              <select
+                aria-label="Global client selector"
+                value={clientCtx.selectedClientId}
+                onChange={(e) => clientCtx.setSelectedClientId(e.target.value)}
+                className="ops-select app-header-scope"
+                style={{ maxWidth: 175, height: 32, fontSize: 'var(--text-xs)' }}
+              >
+                <option value="">All Clients</option>
+                {clientCtx.clients.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.code} — {c.displayName}
+                  </option>
+                ))}
+              </select>
             ) : null}
           </div>
 
@@ -719,6 +738,7 @@ export function AppShell({
                     }}
                   />
                 </form>
+                <OperationalGuidanceTrigger />
                 <IconButton
                   label="Work queue & notifications"
                   size="sm"

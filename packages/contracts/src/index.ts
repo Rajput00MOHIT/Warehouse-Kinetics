@@ -46,3 +46,4 @@ export * from './countGovernance/countGovernance.contract.js';
 export * from './orderPromise/orderPromise.contract.js';
 export * from './advancedPicking/advancedPicking.contract.js';
 export * from './supplierReturns/supplierReturns.contract.js';
+export * from './guidance/guidance.contract.js';

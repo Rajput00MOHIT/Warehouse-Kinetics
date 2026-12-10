@@ -130,5 +130,14 @@ export async function apiFetch<TData>(path: string, init?: RequestInit): Promise
     );
   }
 
+  if (
+    MUTATING_METHODS.has(method) &&
+    typeof window !== 'undefined' &&
+    !path.startsWith('/api/v1/auth/') &&
+    !path.startsWith('/api/v1/guidance/')
+  ) {
+    window.dispatchEvent(new CustomEvent('wk:guidance-refresh'));
+  }
+
   return body.data;
 }

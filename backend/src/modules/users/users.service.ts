@@ -307,9 +307,13 @@ export class UsersService {
           channels: ['email'],
           recipientUserId: result.employee.id,
           recipientAddress: result.employee.email,
-          subject: 'Warehouse Kinetics — Complete Your Employee Onboarding',
-          body: `Hello ${result.employee.fullName},\n\nYou have been invited to Warehouse Kinetics WMS.\n\nActivate your account here: ${inviteUrl}\nInvitation Token: ${result.issuedInviteToken}\nExpires: ${result.inviteExpiresAt}`,
-          payload: { userId: result.employee.id, inviteUrl },
+          subject: 'Warehouse Kinetics — Activate Your Account',
+          body: `Hello ${result.employee.fullName},\n\nYou have been invited to Warehouse Kinetics WMS.\n\nClick this link to set your password and activate your account:\n${inviteUrl}`,
+          payload: {
+            userId: result.employee.id,
+            inviteUrl,
+            html: `<div style="font-family:sans-serif;line-height:1.6;color:#1e293b"><h3>Welcome to Warehouse Kinetics</h3><p>Hello ${result.employee.fullName},</p><p>Your employee account has been created. Click the button below to set your password and activate your account:</p><p style="margin:20px 0"><a href="${inviteUrl}" style="background:#2563eb;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">Activate Account</a></p></div>`,
+          },
         });
       } else if (result.issuedTemporaryPassword) {
         const loginUrl = `${getAppOrigin()}/login`;
@@ -515,9 +519,13 @@ export class UsersService {
         channels: ['email'],
         recipientUserId: result.userId,
         recipientAddress: result.email,
-        subject: 'Warehouse Kinetics — Employee Onboarding Invitation (Resent)',
-        body: `Hello ${result.fullName},\n\nHere is your updated Warehouse Kinetics WMS onboarding invitation.\n\nActivate your account here: ${inviteUrl}\nInvitation Token: ${result.issuedInviteToken}\nExpires: ${result.expiresAt}`,
-        payload: { userId: result.userId, inviteUrl },
+        subject: 'Warehouse Kinetics — Activate Your Account',
+        body: `Hello ${result.fullName},\n\nClick this link to set your password and activate your Warehouse Kinetics WMS account:\n${inviteUrl}`,
+        payload: {
+          userId: result.userId,
+          inviteUrl,
+          html: `<div style="font-family:sans-serif;line-height:1.6;color:#1e293b"><h3>Activate Your Account</h3><p>Hello ${result.fullName},</p><p>Click the button below to set your password and activate your Warehouse Kinetics WMS account:</p><p style="margin:20px 0"><a href="${inviteUrl}" style="background:#2563eb;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">Activate Account</a></p></div>`,
+        },
       });
     } catch {
       // Non-blocking email dispatch

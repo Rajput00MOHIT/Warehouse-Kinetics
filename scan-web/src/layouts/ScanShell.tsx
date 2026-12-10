@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, LogOut, ScanBarcode } from 'lucide-react';
 import { Button, IconButton, StatusBadge } from '@ops/ui';
 import { useAuth } from '../app/AuthContext.js';
+import { ScanGuidanceTrigger } from '../components/ScanGuidanceTrigger.js';
 import { apiFetch, ApiClientError } from '../services/apiClient.js';
 import {
   flushOfflineMutations,
@@ -109,11 +110,14 @@ export function ScanShell({
               </Button>
             ) : null}
             {user ? (
-              <StatusBadge tone="info">
-                {user.hasGlobalWarehouseAccess
-                  ? 'Global'
-                  : `${user.warehouseIds.length} WH`}
-              </StatusBadge>
+              <>
+                <ScanGuidanceTrigger warehouseId={user.warehouseIds[0]} />
+                <StatusBadge tone="info">
+                  {user.hasGlobalWarehouseAccess
+                    ? 'Global'
+                    : `${user.warehouseIds.length} WH`}
+                </StatusBadge>
+              </>
             ) : null}
             <IconButton
               label="Sign out"

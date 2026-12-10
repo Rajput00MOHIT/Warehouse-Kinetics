@@ -26,6 +26,17 @@ interface EmailStatusInfo {
   details: string;
 }
 
+interface OutboxEmailRow {
+  id: string;
+  event_type: string;
+  recipient_address: string | null;
+  subject: string | null;
+  body: string;
+  status: string;
+  last_error: string | null;
+  created_at: string;
+}
+
 function formatInterval(ms: number): string {
   if (ms >= 86400000) return `${Math.round(ms / 86400000)}d`;
   if (ms >= 3600000) return `${Math.round(ms / 3600000)}h`;
@@ -41,6 +52,7 @@ export function SystemHealthPage() {
   const [data, setData] = useState<HealthCheckResponse | null>(null);
   const [jobs, setJobs] = useState<ScheduledJobItem[]>([]);
   const [emailStatus, setEmailStatus] = useState<EmailStatusInfo | null>(null);
+  const [outbox, setOutbox] = useState<OutboxEmailRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -52,12 +64,14 @@ export function SystemHealthPage() {
       const response = await fetchApiHealth();
       setData(response);
       if (isAdmin) {
-        const [jobList, emailInfo] = await Promise.all([
+        const [jobList, emailInfo, outboxRes] = await Promise.all([
           apiFetch<ScheduledJobItem[]>('/api/v1/scheduler/jobs').catch(() => []),
           apiFetch<EmailStatusInfo>('/api/v1/notifications/email-status').catch(() => null),
+          apiFetch<{ items: OutboxEmailRow[] }>('/api/v1/notifications/outbox').catch(() => ({ items: [] })),
         ]);
         setJobs(jobList);
         setEmailStatus(emailInfo);
+        setOutbox(outboxRes.items);
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to fetch health status');
@@ -180,9 +194,37 @@ export function SystemHealthPage() {
           />
           <CardBody>
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>
-              Sender: <code>{emailStatus.fromEmail}</code> · Supports free-tier <code>RESEND_API_KEY</code>,{' '}
-              <code>BREVO_API_KEY</code>, <code>EMAIL_RELAY_URL</code>, or local <code>EMAIL_DEV_OUTBOX=true</code>.
+              Sender: <code>{emailStatus.fromEmail}</code> · Supports free{' '}
+              <code>SMTP_HOST / SMTP_USER / SMTP_PASS</code> (Gmail App Password), <code>BREVO_API_KEY</code>,{' '}
+              <code>RESEND_API_KEY</code>, <code>EMAIL_RELAY_URL</code>, or local <code>EMAIL_DEV_OUTBOX=true</code>.
             </div>
+            {outbox.length > 0 ? (
+              <div style={{ marginTop: 'var(--space-3)', display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+                <strong style={{ fontSize: 'var(--text-xs)' }}>Recent Email Outbox ({outbox.length})</strong>
+                {outbox.slice(0, 8).map((em) => (
+                  <div
+                    key={em.id}
+                    style={{
+                      padding: 'var(--space-2)',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1px solid var(--color-border)',
+                      fontSize: 'var(--text-xs)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      <strong>{em.subject ?? em.event_type}</strong>
+                      <StatusBadge tone={em.status === 'sent' ? 'success' : 'warning'}>{em.status}</StatusBadge>
+                    </div>
+                    <div style={{ color: 'var(--color-text-secondary)' }}>
+                      To: {em.recipient_address ?? '—'} · {new Date(em.created_at).toLocaleString()}
+                    </div>
+                    <pre style={{ margin: '4px 0 0', whiteSpace: 'pre-wrap', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
+                      {em.body}
+                    </pre>
+                  </div>
+                ))}
+              </div>
+            ) : null}
           </CardBody>
         </Card>
       ) : null}

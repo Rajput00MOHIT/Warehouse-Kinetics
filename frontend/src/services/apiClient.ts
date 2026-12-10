@@ -101,6 +101,15 @@ export async function apiFetch<TData>(path: string, init?: RequestInit): Promise
     );
   }
 
+  if (
+    typeof window !== 'undefined' &&
+    ['POST', 'PATCH', 'PUT', 'DELETE'].includes(method) &&
+    !path.startsWith('/api/v1/auth/') &&
+    !path.startsWith('/api/v1/guidance/')
+  ) {
+    window.dispatchEvent(new CustomEvent('wk:guidance-refresh'));
+  }
+
   return body.data;
 }
 

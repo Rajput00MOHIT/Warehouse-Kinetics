@@ -53,6 +53,7 @@ import { registerOrderPromiseRoutes } from './modules/orderPromise/orderPromise.
 import { registerAdvancedPickingRoutes } from './modules/wh09/advancedPicking.routes.js';
 import { registerSupplierReturnRoutes } from './modules/supplierReturns/supplierReturns.routes.js';
 import { registerVasRoutes } from './modules/vas/vas.routes.js';
+import { registerGuidanceRoutes } from './modules/guidance/guidance.routes.js';
 import { registerSchedulerRoutes } from './modules/scheduler/scheduler.routes.js';
 import { SchedulerService } from './modules/scheduler/scheduler.service.js';
 import { AppError, formatErrorEnvelope } from './utils/errors.js';
@@ -255,6 +256,7 @@ export async function buildApp(
   registerAdvancedPickingRoutes(app, pool);
   registerSupplierReturnRoutes(app, pool);
   registerVasRoutes(app, pool);
+  registerGuidanceRoutes(app, pool);
 
   const scheduler = pool ? new SchedulerService(pool, config, app.log) : null;
   registerSchedulerRoutes(app, scheduler);
