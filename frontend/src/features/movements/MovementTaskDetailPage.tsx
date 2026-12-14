@@ -24,6 +24,7 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { LocationLookup } from '../../components/EntityLookups.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import {
   assignMovementTask,
@@ -254,11 +255,23 @@ export function MovementTaskDetailPage() {
             <CardHeader title="Execute Movement" description="Confirm source, destination, and moved quantity" />
             <CardBody>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--space-3)' }}>
-                <FormField id="exec-from" label="From Location ID" required>
-                  <Input id="exec-from" value={fromLocId} onChange={(e) => setFromLocId(e.target.value)} />
+                <FormField id="exec-from" label="From Location" required>
+                  <LocationLookup
+                    id="exec-from"
+                    warehouseId={task.warehouseId}
+                    value={fromLocId}
+                    onChange={setFromLocId}
+                    required
+                  />
                 </FormField>
-                <FormField id="exec-to" label="To Location ID" required>
-                  <Input id="exec-to" value={toLocId} onChange={(e) => setToLocId(e.target.value)} />
+                <FormField id="exec-to" label="To Location" required>
+                  <LocationLookup
+                    id="exec-to"
+                    warehouseId={task.warehouseId}
+                    value={toLocId}
+                    onChange={setToLocId}
+                    required
+                  />
                 </FormField>
                 <FormField id="exec-qty" label="Qty (Base UOM)" required>
                   <Input id="exec-qty" type="number" step="0.0001" value={execQty} onChange={(e) => setExecQty(e.target.value)} />
@@ -341,9 +354,15 @@ export function MovementTaskDetailPage() {
           <Card>
             <CardHeader title="Exception Resolution Inputs" />
             <CardBody>
-              <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-2)' }}>
                 <Input value={resolveNotes} onChange={(e) => setResolveNotes(e.target.value)} placeholder="Resolution notes" />
-                <Input value={resolveNewSource} onChange={(e) => setResolveNewSource(e.target.value)} placeholder="New Source Location ID (for Resource)" />
+                <LocationLookup
+                  ariaLabel="New Source Location"
+                  warehouseId={task.warehouseId}
+                  value={resolveNewSource}
+                  onChange={setResolveNewSource}
+                  emptyOptionLabel="New Source Location (optional)..."
+                />
               </div>
             </CardBody>
           </Card>

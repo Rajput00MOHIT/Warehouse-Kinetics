@@ -49,7 +49,12 @@ import {
   type StatusTone,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
-import { ClientLookup, ProductLookup, WarehouseLookup } from '../../components/EntityLookups.js';
+import {
+  ClientLookup,
+  LocationLookup,
+  ProductLookup,
+  WarehouseLookup,
+} from '../../components/EntityLookups.js';
 import { DamageEmptyIllustration } from '../../assets/AssetLibrary.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import {
@@ -1435,12 +1440,12 @@ export function DamageWorkspacePage() {
             />
           </FormField>
 
-          <FormField id="dmg-rep-loc" label="Location ID *" required>
-            <Input
-              id="dmg-rep-loc-input"
+          <FormField id="dmg-rep-loc" label="Location" required>
+            <LocationLookup
+              id="dmg-rep-loc-lookup"
+              warehouseId={reportForm.warehouseId}
               value={reportForm.locationId}
-              onChange={(e) => setReportForm((p) => ({ ...p, locationId: e.target.value }))}
-              placeholder="e.g. Bin UUID or code"
+              onChange={(val) => setReportForm((p) => ({ ...p, locationId: val }))}
               required
             />
           </FormField>
@@ -1690,12 +1695,13 @@ export function DamageWorkspacePage() {
           </Alert>
 
           {(activeIncident?.approvedDisposition === 'return_to_stock' || activeIncident?.approvedDisposition === 'repair_refurbish') && (
-            <FormField id="dmg-exec-target" label="Target Location ID (optional override)">
-              <Input
-                id="dmg-exec-target-input"
+            <FormField id="dmg-exec-target" label="Target Location (optional override)">
+              <LocationLookup
+                id="dmg-exec-target-lookup"
+                warehouseId={activeIncident?.warehouseId}
                 value={executeForm.targetLocationId}
-                onChange={(e) => setExecuteForm((p) => ({ ...p, targetLocationId: e.target.value }))}
-                placeholder="Leave blank to use original location"
+                onChange={(val) => setExecuteForm((p) => ({ ...p, targetLocationId: val }))}
+                emptyOptionLabel="Leave blank to use original location..."
               />
             </FormField>
           )}

@@ -521,14 +521,16 @@ export function PackingWorkspacePage() {
                 </FormField>
               </div>
               <div className="w-64">
-                <FormField id="pack-order-filter" label="Order ID (UUID)">
-                  <Input
+                <FormField id="pack-order-filter" label="Outbound Order">
+                  <OrderLookup
+                    id="pack-order-filter"
+                    warehouseId={warehouseFilter || undefined}
                     value={orderIdFilter}
-                    onChange={(e) => {
-                      setOrderIdFilter(e.target.value);
+                    onChange={(val) => {
+                      setOrderIdFilter(val);
                       setTasksPage(1);
                     }}
-                    placeholder="Filter by Order UUID..."
+                    emptyOptionLabel="All orders..."
                   />
                 </FormField>
               </div>

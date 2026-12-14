@@ -33,6 +33,7 @@ import {
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
 import { useSyncedWarehouseFilter } from '../../app/WarehouseContext.js';
+import { OrderLookup, ShipmentLookup } from '../../components/EntityLookups.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
 import { listClients } from '../../services/wh02Client.js';
@@ -724,20 +725,22 @@ export function ReturnsWorkspacePage() {
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <FormField id="create-rma-order" label="Outbound Order ID (Optional)">
-              <Input
+            <FormField id="create-rma-order" label="Outbound Order (Optional)">
+              <OrderLookup
                 id="create-rma-order"
-                placeholder="UUID"
+                warehouseId={createWarehouseId || undefined}
                 value={createOrderId}
-                onChange={(e) => setCreateOrderId(e.target.value)}
+                onChange={setCreateOrderId}
+                emptyOptionLabel="Select order..."
               />
             </FormField>
-            <FormField id="create-rma-ship" label="Shipment ID (Optional)">
-              <Input
+            <FormField id="create-rma-ship" label="Shipment (Optional)">
+              <ShipmentLookup
                 id="create-rma-ship"
-                placeholder="UUID"
+                warehouseId={createWarehouseId || undefined}
                 value={createShipmentId}
-                onChange={(e) => setCreateShipmentId(e.target.value)}
+                onChange={setCreateShipmentId}
+                emptyOptionLabel="Select shipment..."
               />
             </FormField>
           </div>

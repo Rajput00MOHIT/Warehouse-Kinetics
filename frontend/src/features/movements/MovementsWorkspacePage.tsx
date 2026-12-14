@@ -32,8 +32,16 @@ import {
   type StatusTone,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useClientContext } from '../../app/ClientContext.js';
+import { useWarehouse } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
-import { WarehouseLookup } from '../../components/EntityLookups.js';
+import {
+  ClientLookup,
+  LocationLookup,
+  ProductLookup,
+  WarehouseLookup,
+} from '../../components/EntityLookups.js';
+import { listInventoryBalances } from '../../services/wh06Client.js';
 import {
   createMovementTask,
   createSlottingRule,
@@ -74,13 +82,16 @@ const EMPTY_PAGINATION: PaginationMeta = {
 
 export function MovementsWorkspacePage() {
   const { user, hasAnyRole } = useAuth();
+  const { selectedWarehouseId } = useWarehouse();
+  const clientCtx = useClientContext();
+  const globalClientId = clientCtx?.selectedClientId ?? '';
   const { pushToast } = useToast();
   const canManage = hasAnyRole(WH07_MANAGE_ROLES);
   const canExecute = hasAnyRole(WH07_EXECUTE_ROLES);
 
   const [tab, setTab] = useState<ActiveTab>('tasks');
   const [warehouseFilter, setWarehouseFilter] = useState(
-    !user?.hasGlobalWarehouseAccess && user?.warehouseIds[0] ? user.warehouseIds[0] : '',
+    selectedWarehouseId || (!user?.hasGlobalWarehouseAccess && user?.warehouseIds[0] ? user.warehouseIds[0] : ''),
   );
   const [typeFilter, setTypeFilter] = useState<'' | MovementTaskType>('');
   const [statusFilter, setStatusFilter] = useState<'' | MovementTaskStatus>('');
@@ -102,10 +113,11 @@ export function MovementsWorkspacePage() {
   // Create Movement Task Drawer
   const [createTaskOpen, setCreateTaskOpen] = useState(false);
   const [taskWhId, setTaskWhId] = useState(warehouseFilter);
-  const [taskClientId, setTaskClientId] = useState('');
+  const [taskClientId, setTaskClientId] = useState(globalClientId);
   const [taskProductId, setTaskProductId] = useState('');
   const [taskSourceLocId, setTaskSourceLocId] = useState('');
   const [taskDestLocId, setTaskDestLocId] = useState('');
+  const [taskStockHint, setTaskStockHint] = useState<string | null>(null);
   const [taskStockState, setTaskStockState] = useState<StockState>('available');
   const [taskQty, setTaskQty] = useState('1');
   const [taskSubmitting, setTaskSubmitting] = useState(false);
@@ -114,7 +126,7 @@ export function MovementsWorkspacePage() {
   const [ruleDrawerOpen, setRuleDrawerOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<ReplenishmentSlottingRule | null>(null);
   const [ruleWhId, setRuleWhId] = useState(warehouseFilter);
-  const [ruleClientId, setRuleClientId] = useState('');
+  const [ruleClientId, setRuleClientId] = useState(globalClientId);
   const [ruleProductId, setRuleProductId] = useState('');
   const [ruleLocId, setRuleLocId] = useState('');
   const [ruleMin, setRuleMin] = useState('5');
@@ -126,14 +138,100 @@ export function MovementsWorkspacePage() {
   // Ad-Hoc Transfer Drawer
   const [adHocOpen, setAdHocOpen] = useState(false);
   const [adHocWhId, setAdHocWhId] = useState(warehouseFilter);
-  const [adHocClientId, setAdHocClientId] = useState('');
+  const [adHocClientId, setAdHocClientId] = useState(globalClientId);
   const [adHocProductId, setAdHocProductId] = useState('');
   const [adHocFromLoc, setAdHocFromLoc] = useState('');
   const [adHocToLoc, setAdHocToLoc] = useState('');
+  const [adHocStockHint, setAdHocStockHint] = useState<string | null>(null);
   const [adHocState, setAdHocState] = useState<StockState>('available');
   const [adHocQty, setAdHocQty] = useState('1');
   const [adHocReason, setAdHocReason] = useState('consolidation');
   const [adHocSubmitting, setAdHocSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (selectedWarehouseId) {
+      setWarehouseFilter(selectedWarehouseId);
+      setTaskWhId((prev) => prev || selectedWarehouseId);
+      setRuleWhId((prev) => prev || selectedWarehouseId);
+      setAdHocWhId((prev) => prev || selectedWarehouseId);
+    }
+  }, [selectedWarehouseId]);
+
+  useEffect(() => {
+    if (globalClientId) {
+      setTaskClientId((prev) => prev || globalClientId);
+      setRuleClientId((prev) => prev || globalClientId);
+      setAdHocClientId((prev) => prev || globalClientId);
+    }
+  }, [globalClientId]);
+
+  // Auto-suggest Source Bin from live inventory when Product is chosen in Create Task
+  useEffect(() => {
+    if (!createTaskOpen || !taskWhId || !taskProductId) {
+      setTaskStockHint(null);
+      return;
+    }
+    let cancelled = false;
+    void listInventoryBalances({
+      warehouseId: taskWhId,
+      ...(taskClientId ? { clientId: taskClientId } : {}),
+      productId: taskProductId,
+      page: 1,
+      pageSize: 5,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        const best = (res.items ?? []).find((b) => Number(b.availableQtyBase) > 0) ?? res.items?.[0];
+        if (best) {
+          setTaskSourceLocId((prev) => prev || best.locationId);
+          setTaskStockHint(
+            `Suggested source: ${best.locationCode} (${best.availableQtyBase} available)`,
+          );
+        } else {
+          setTaskStockHint('No existing stock balance found for this SKU in this warehouse.');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setTaskStockHint(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [createTaskOpen, taskWhId, taskClientId, taskProductId]);
+
+  // Auto-suggest From Bin from live inventory when Product is chosen in Ad-Hoc Transfer
+  useEffect(() => {
+    if (!adHocOpen || !adHocWhId || !adHocProductId) {
+      setAdHocStockHint(null);
+      return;
+    }
+    let cancelled = false;
+    void listInventoryBalances({
+      warehouseId: adHocWhId,
+      ...(adHocClientId ? { clientId: adHocClientId } : {}),
+      productId: adHocProductId,
+      page: 1,
+      pageSize: 5,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        const best = (res.items ?? []).find((b) => Number(b.availableQtyBase) > 0) ?? res.items?.[0];
+        if (best) {
+          setAdHocFromLoc((prev) => prev || best.locationId);
+          setAdHocStockHint(
+            `Suggested source: ${best.locationCode} (${best.availableQtyBase} available)`,
+          );
+        } else {
+          setAdHocStockHint('No existing stock balance found for this SKU in this warehouse.');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAdHocStockHint(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [adHocOpen, adHocWhId, adHocClientId, adHocProductId]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -612,21 +710,65 @@ export function MovementsWorkspacePage() {
       )}
 
       <Drawer open={createTaskOpen} onClose={() => setCreateTaskOpen(false)} title="Create Internal Movement Task">
-        <form onSubmit={(e) => void handleCreateTask(e)} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-          <FormField id="task-wh" label="Warehouse ID" required>
-            <Input id="task-wh" value={taskWhId} onChange={(e) => setTaskWhId(e.target.value)} required />
+        <form onSubmit={(e) => void handleCreateTask(e)} className="wk-drawer-form">
+          <FormField id="task-wh" label="Warehouse" required>
+            <WarehouseLookup
+              id="task-wh"
+              value={taskWhId}
+              onChange={(val) => {
+                setTaskWhId(val);
+                setTaskSourceLocId('');
+                setTaskDestLocId('');
+              }}
+              required
+            />
           </FormField>
-          <FormField id="task-cl" label="Client ID" required>
-            <Input id="task-cl" value={taskClientId} onChange={(e) => setTaskClientId(e.target.value)} required />
+          <FormField id="task-cl" label="Client" required>
+            <ClientLookup
+              id="task-cl"
+              value={taskClientId}
+              onChange={(val) => {
+                setTaskClientId(val);
+                setTaskProductId('');
+                setTaskSourceLocId('');
+              }}
+              required
+            />
           </FormField>
-          <FormField id="task-prod" label="Product ID" required>
-            <Input id="task-prod" value={taskProductId} onChange={(e) => setTaskProductId(e.target.value)} required />
+          <FormField id="task-prod" label="Product / SKU" required>
+            <ProductLookup
+              id="task-prod"
+              value={taskProductId}
+              onChange={(val) => {
+                setTaskProductId(val);
+                setTaskSourceLocId('');
+              }}
+              clientId={taskClientId || undefined}
+              required
+            />
           </FormField>
-          <FormField id="task-src" label="Source Location ID" required>
-            <Input id="task-src" value={taskSourceLocId} onChange={(e) => setTaskSourceLocId(e.target.value)} required />
+          <FormField
+            id="task-src"
+            label="Source Location"
+            {...(taskStockHint ? { helperText: taskStockHint } : {})}
+            required
+          >
+            <LocationLookup
+              id="task-src"
+              warehouseId={taskWhId}
+              value={taskSourceLocId}
+              onChange={setTaskSourceLocId}
+              required
+            />
           </FormField>
-          <FormField id="task-dst" label="Destination Location ID" required>
-            <Input id="task-dst" value={taskDestLocId} onChange={(e) => setTaskDestLocId(e.target.value)} required />
+          <FormField id="task-dst" label="Destination Location" required>
+            <LocationLookup
+              id="task-dst"
+              warehouseId={taskWhId}
+              value={taskDestLocId}
+              onChange={setTaskDestLocId}
+              required
+            />
           </FormField>
           <FormField id="task-state" label="Stock State">
             <Select
@@ -653,21 +795,50 @@ export function MovementsWorkspacePage() {
         }}
         title={editingRule ? 'Edit Slotting Rule' : 'Add Slotting Rule'}
       >
-        <form onSubmit={(e) => void handleSaveRule(e)} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+        <form onSubmit={(e) => void handleSaveRule(e)} className="wk-drawer-form">
           {ruleError ? <div style={{ color: 'var(--color-danger)', fontSize: 'var(--text-sm)' }}>{ruleError}</div> : null}
           {!editingRule ? (
             <>
-              <FormField id="rule-wh" label="Warehouse ID" required>
-                <Input id="rule-wh" value={ruleWhId} onChange={(e) => setRuleWhId(e.target.value)} required />
+              <FormField id="rule-wh" label="Warehouse" required>
+                <WarehouseLookup
+                  id="rule-wh"
+                  value={ruleWhId}
+                  onChange={(val) => {
+                    setRuleWhId(val);
+                    setRuleLocId('');
+                  }}
+                  required
+                />
               </FormField>
-              <FormField id="rule-cl" label="Client ID" required>
-                <Input id="rule-cl" value={ruleClientId} onChange={(e) => setRuleClientId(e.target.value)} required />
+              <FormField id="rule-cl" label="Client" required>
+                <ClientLookup
+                  id="rule-cl"
+                  value={ruleClientId}
+                  onChange={(val) => {
+                    setRuleClientId(val);
+                    setRuleProductId('');
+                  }}
+                  required
+                />
               </FormField>
-              <FormField id="rule-prod" label="Product ID" required>
-                <Input id="rule-prod" value={ruleProductId} onChange={(e) => setRuleProductId(e.target.value)} required />
+              <FormField id="rule-prod" label="Product / SKU" required>
+                <ProductLookup
+                  id="rule-prod"
+                  value={ruleProductId}
+                  onChange={setRuleProductId}
+                  clientId={ruleClientId || undefined}
+                  required
+                />
               </FormField>
-              <FormField id="rule-loc" label="Pick Location ID" required>
-                <Input id="rule-loc" value={ruleLocId} onChange={(e) => setRuleLocId(e.target.value)} required />
+              <FormField id="rule-loc" label="Pick Location" required>
+                <LocationLookup
+                  id="rule-loc"
+                  warehouseId={ruleWhId}
+                  locationType="picking"
+                  value={ruleLocId}
+                  onChange={setRuleLocId}
+                  required
+                />
               </FormField>
             </>
           ) : null}
@@ -695,21 +866,65 @@ export function MovementsWorkspacePage() {
       </Drawer>
 
       <Drawer open={adHocOpen} onClose={() => setAdHocOpen(false)} title="Execute Ad-Hoc Bin-to-Bin Transfer">
-        <form onSubmit={(e) => void handleAdHocTransfer(e)} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-          <FormField id="ah-wh" label="Warehouse ID" required>
-            <Input id="ah-wh" value={adHocWhId} onChange={(e) => setAdHocWhId(e.target.value)} required />
+        <form onSubmit={(e) => void handleAdHocTransfer(e)} className="wk-drawer-form">
+          <FormField id="ah-wh" label="Warehouse" required>
+            <WarehouseLookup
+              id="ah-wh"
+              value={adHocWhId}
+              onChange={(val) => {
+                setAdHocWhId(val);
+                setAdHocFromLoc('');
+                setAdHocToLoc('');
+              }}
+              required
+            />
           </FormField>
-          <FormField id="ah-cl" label="Client ID" required>
-            <Input id="ah-cl" value={adHocClientId} onChange={(e) => setAdHocClientId(e.target.value)} required />
+          <FormField id="ah-cl" label="Client" required>
+            <ClientLookup
+              id="ah-cl"
+              value={adHocClientId}
+              onChange={(val) => {
+                setAdHocClientId(val);
+                setAdHocProductId('');
+                setAdHocFromLoc('');
+              }}
+              required
+            />
           </FormField>
-          <FormField id="ah-prod" label="Product ID" required>
-            <Input id="ah-prod" value={adHocProductId} onChange={(e) => setAdHocProductId(e.target.value)} required />
+          <FormField id="ah-prod" label="Product / SKU" required>
+            <ProductLookup
+              id="ah-prod"
+              value={adHocProductId}
+              onChange={(val) => {
+                setAdHocProductId(val);
+                setAdHocFromLoc('');
+              }}
+              clientId={adHocClientId || undefined}
+              required
+            />
           </FormField>
-          <FormField id="ah-from" label="From Location ID" required>
-            <Input id="ah-from" value={adHocFromLoc} onChange={(e) => setAdHocFromLoc(e.target.value)} required />
+          <FormField
+            id="ah-from"
+            label="From Location"
+            {...(adHocStockHint ? { helperText: adHocStockHint } : {})}
+            required
+          >
+            <LocationLookup
+              id="ah-from"
+              warehouseId={adHocWhId}
+              value={adHocFromLoc}
+              onChange={setAdHocFromLoc}
+              required
+            />
           </FormField>
-          <FormField id="ah-to" label="To Location ID" required>
-            <Input id="ah-to" value={adHocToLoc} onChange={(e) => setAdHocToLoc(e.target.value)} required />
+          <FormField id="ah-to" label="To Location" required>
+            <LocationLookup
+              id="ah-to"
+              warehouseId={adHocWhId}
+              value={adHocToLoc}
+              onChange={setAdHocToLoc}
+              required
+            />
           </FormField>
           <FormField id="ah-state" label="Stock State">
             <Select

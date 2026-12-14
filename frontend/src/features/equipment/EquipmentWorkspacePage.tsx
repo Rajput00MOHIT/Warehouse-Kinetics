@@ -56,7 +56,7 @@ import {
   type StatusTone,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
-import { WarehouseLookup } from '../../components/EntityLookups.js';
+import { UserLookup, WarehouseLookup } from '../../components/EntityLookups.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
 import {
@@ -1340,12 +1340,12 @@ export function EquipmentWorkspacePage() {
             Assign this equipment to an operator. Current status: <strong>{activeEquipment?.status}</strong>
           </div>
 
-          <FormField id="assign-user-id" label="Operator User ID / Current User" required>
-            <Input
+          <FormField id="assign-user-id" label="Assign Operator" required>
+            <UserLookup
               id="assign-user-id"
+              warehouseId={activeEquipment?.warehouseId}
               value={assignUserId}
-              onChange={(e) => setAssignUserId(e.target.value)}
-              placeholder="Operator User ID"
+              onChange={setAssignUserId}
               required
             />
           </FormField>

@@ -4,7 +4,17 @@ import { useAuth } from '../app/AuthContext.js';
 import { getWarehouse, listLocations, listWarehouses } from '../services/wh01Client.js';
 import { getClient, listClients } from '../services/wh02Client.js';
 import { getProductDetail, listProducts } from '../services/wh03Client.js';
+import { getReceiptDetail, listReceipts } from '../services/wh04Client.js';
 import { getOrderDetail, listOrders } from '../services/wh08Client.js';
+import {
+  getDispatchLoad,
+  getShipment,
+  listDispatchLoads,
+  listShipments,
+} from '../services/wh11Client.js';
+import { getGatePass, listGatePasses } from '../services/gateClient.js';
+import { getEmployeeDetail, listEmployees } from '../services/usersClient.js';
+import { getPickWave, listPickWaves } from '../services/waveClient.js';
 import {
   SearchableLookup,
   type LookupOption,
@@ -406,6 +416,361 @@ export function LocationLookup({
       searchPlaceholder={searchPlaceholder}
       required={required}
       disabled={disabled || !warehouseId}
+    />
+  );
+}
+
+export interface ScopedEntityLookupProps extends EntityLookupProps {
+  warehouseId?: string | undefined;
+  clientId?: string | undefined;
+  searchPlaceholder?: string | undefined;
+}
+
+export function UserLookup({
+  id,
+  ariaLabel = 'Employee',
+  value,
+  onChange,
+  emptyOptionLabel = 'Select employee...',
+  searchPlaceholder = 'Search employee name or email...',
+  required = false,
+  disabled = false,
+  warehouseId,
+}: ScopedEntityLookupProps) {
+  const fetchPage = useCallback(
+    async ({ page, pageSize, search }: { page: number; pageSize: number; search: string }): Promise<LookupPageResult> => {
+      const res = await listEmployees({
+        page,
+        pageSize,
+        isActive: true,
+        ...(search ? { search } : {}),
+        ...(warehouseId ? { warehouseId } : {}),
+      });
+      const items = (res.items ?? []).map((u) => ({
+        value: u.id,
+        label: `${u.fullName} (${u.email})`,
+      }));
+      return {
+        items,
+        page: res.pagination?.page ?? page,
+        totalPages: res.pagination?.totalPages ?? 1,
+        totalItems: res.pagination?.totalItems ?? items.length,
+      };
+    },
+    [warehouseId],
+  );
+
+  const resolveById = useCallback(async (userId: string): Promise<LookupOption | null> => {
+    try {
+      const res = await getEmployeeDetail(userId);
+      const u = res.employee;
+      return { value: u.id, label: `${u.fullName} (${u.email})` };
+    } catch {
+      return null;
+    }
+  }, []);
+
+  return (
+    <SearchableLookup
+      {...(id !== undefined ? { id } : {})}
+      ariaLabel={ariaLabel}
+      value={value}
+      onChange={onChange}
+      fetchPage={fetchPage}
+      resolveById={resolveById}
+      emptyOptionLabel={emptyOptionLabel}
+      searchPlaceholder={searchPlaceholder}
+      required={required}
+      disabled={disabled}
+    />
+  );
+}
+
+export function WaveLookup({
+  id,
+  ariaLabel = 'Pick Wave',
+  value,
+  onChange,
+  emptyOptionLabel = 'Select pick wave...',
+  searchPlaceholder = 'Search wave number...',
+  required = false,
+  disabled = false,
+  warehouseId,
+}: ScopedEntityLookupProps) {
+  const fetchPage = useCallback(
+    async ({ page, pageSize, search }: { page: number; pageSize: number; search: string }): Promise<LookupPageResult> => {
+      const res = await listPickWaves({
+        page,
+        pageSize,
+        ...(search ? { search } : {}),
+        ...(warehouseId ? { warehouseId } : {}),
+      });
+      const items = (res.items ?? []).map((w) => ({
+        value: w.id,
+        label: `${w.waveNumber} (${w.status})`,
+      }));
+      return {
+        items,
+        page: res.pagination?.page ?? page,
+        totalPages: res.pagination?.totalPages ?? 1,
+        totalItems: res.pagination?.totalItems ?? items.length,
+      };
+    },
+    [warehouseId],
+  );
+
+  const resolveById = useCallback(async (waveId: string): Promise<LookupOption | null> => {
+    try {
+      const w = await getPickWave(waveId);
+      return { value: w.id, label: `${w.waveNumber} (${w.status})` };
+    } catch {
+      return null;
+    }
+  }, []);
+
+  return (
+    <SearchableLookup
+      {...(id !== undefined ? { id } : {})}
+      ariaLabel={ariaLabel}
+      value={value}
+      onChange={onChange}
+      fetchPage={fetchPage}
+      resolveById={resolveById}
+      emptyOptionLabel={emptyOptionLabel}
+      searchPlaceholder={searchPlaceholder}
+      required={required}
+      disabled={disabled}
+    />
+  );
+}
+
+export function ShipmentLookup({
+  id,
+  ariaLabel = 'Shipment',
+  value,
+  onChange,
+  emptyOptionLabel = 'Select shipment...',
+  searchPlaceholder = 'Search shipment...',
+  required = false,
+  disabled = false,
+  warehouseId,
+}: ScopedEntityLookupProps) {
+  const fetchPage = useCallback(
+    async ({ page, pageSize }: { page: number; pageSize: number; search: string }): Promise<LookupPageResult> => {
+      const res = await listShipments({
+        page,
+        pageSize,
+        ...(warehouseId ? { warehouseId } : {}),
+      });
+      const items = (res.items ?? []).map((s) => ({
+        value: s.id,
+        label: `${s.shipmentNumber} (${s.status})`,
+      }));
+      return {
+        items,
+        page: res.pagination?.page ?? page,
+        totalPages: res.pagination?.totalPages ?? 1,
+        totalItems: res.pagination?.totalItems ?? items.length,
+      };
+    },
+    [warehouseId],
+  );
+
+  const resolveById = useCallback(async (shipmentId: string): Promise<LookupOption | null> => {
+    try {
+      const s = await getShipment(shipmentId);
+      return { value: s.id, label: `${s.shipmentNumber} (${s.status})` };
+    } catch {
+      return null;
+    }
+  }, []);
+
+  return (
+    <SearchableLookup
+      {...(id !== undefined ? { id } : {})}
+      ariaLabel={ariaLabel}
+      value={value}
+      onChange={onChange}
+      fetchPage={fetchPage}
+      resolveById={resolveById}
+      emptyOptionLabel={emptyOptionLabel}
+      searchPlaceholder={searchPlaceholder}
+      required={required}
+      disabled={disabled}
+    />
+  );
+}
+
+export function DispatchLoadLookup({
+  id,
+  ariaLabel = 'Dispatch Load',
+  value,
+  onChange,
+  emptyOptionLabel = 'Select dispatch load...',
+  searchPlaceholder = 'Search load...',
+  required = false,
+  disabled = false,
+  warehouseId,
+}: ScopedEntityLookupProps) {
+  const fetchPage = useCallback(
+    async ({ page, pageSize }: { page: number; pageSize: number; search: string }): Promise<LookupPageResult> => {
+      const res = await listDispatchLoads({
+        page,
+        pageSize,
+        ...(warehouseId ? { warehouseId } : {}),
+      });
+      const items = (res.items ?? []).map((l) => ({
+        value: l.id,
+        label: `${l.loadNumber} (${l.status})`,
+      }));
+      return {
+        items,
+        page: res.pagination?.page ?? page,
+        totalPages: res.pagination?.totalPages ?? 1,
+        totalItems: res.pagination?.totalItems ?? items.length,
+      };
+    },
+    [warehouseId],
+  );
+
+  const resolveById = useCallback(async (loadId: string): Promise<LookupOption | null> => {
+    try {
+      const l = await getDispatchLoad(loadId);
+      return { value: l.id, label: `${l.loadNumber} (${l.status})` };
+    } catch {
+      return null;
+    }
+  }, []);
+
+  return (
+    <SearchableLookup
+      {...(id !== undefined ? { id } : {})}
+      ariaLabel={ariaLabel}
+      value={value}
+      onChange={onChange}
+      fetchPage={fetchPage}
+      resolveById={resolveById}
+      emptyOptionLabel={emptyOptionLabel}
+      searchPlaceholder={searchPlaceholder}
+      required={required}
+      disabled={disabled}
+    />
+  );
+}
+
+export function GatePassLookup({
+  id,
+  ariaLabel = 'Gate Pass',
+  value,
+  onChange,
+  emptyOptionLabel = 'Select gate pass...',
+  searchPlaceholder = 'Search gate pass or vehicle...',
+  required = false,
+  disabled = false,
+  warehouseId,
+}: ScopedEntityLookupProps) {
+  const fetchPage = useCallback(
+    async ({ page, pageSize, search }: { page: number; pageSize: number; search: string }): Promise<LookupPageResult> => {
+      const res = await listGatePasses({
+        page,
+        pageSize,
+        ...(search ? { search } : {}),
+        ...(warehouseId ? { warehouseId } : {}),
+      });
+      const items = (res.items ?? []).map((g) => ({
+        value: g.id,
+        label: `${g.passNumber} · ${g.vehicleNumber ?? g.direction} (${g.status})`,
+      }));
+      return {
+        items,
+        page: res.pagination?.page ?? page,
+        totalPages: res.pagination?.totalPages ?? 1,
+        totalItems: res.pagination?.totalItems ?? items.length,
+      };
+    },
+    [warehouseId],
+  );
+
+  const resolveById = useCallback(async (passId: string): Promise<LookupOption | null> => {
+    try {
+      const g = await getGatePass(passId);
+      return { value: g.id, label: `${g.passNumber} · ${g.vehicleNumber ?? g.direction} (${g.status})` };
+    } catch {
+      return null;
+    }
+  }, []);
+
+  return (
+    <SearchableLookup
+      {...(id !== undefined ? { id } : {})}
+      ariaLabel={ariaLabel}
+      value={value}
+      onChange={onChange}
+      fetchPage={fetchPage}
+      resolveById={resolveById}
+      emptyOptionLabel={emptyOptionLabel}
+      searchPlaceholder={searchPlaceholder}
+      required={required}
+      disabled={disabled}
+    />
+  );
+}
+
+export function ReceiptLookup({
+  id,
+  ariaLabel = 'Receipt / GRN',
+  value,
+  onChange,
+  emptyOptionLabel = 'Select receipt / GRN...',
+  searchPlaceholder = 'Search receipt...',
+  required = false,
+  disabled = false,
+  warehouseId,
+  clientId,
+}: ScopedEntityLookupProps) {
+  const fetchPage = useCallback(
+    async ({ page, pageSize }: { page: number; pageSize: number; search: string }): Promise<LookupPageResult> => {
+      const res = await listReceipts({
+        page,
+        pageSize,
+        ...(warehouseId ? { warehouseId } : {}),
+        ...(clientId ? { clientId } : {}),
+      });
+      const items = (res.items ?? []).map((r) => ({
+        value: r.id,
+        label: `${r.grnNumber ?? r.id.slice(0, 8)} (${r.status})`,
+      }));
+      return {
+        items,
+        page: res.pagination?.page ?? page,
+        totalPages: res.pagination?.totalPages ?? 1,
+        totalItems: res.pagination?.totalItems ?? items.length,
+      };
+    },
+    [warehouseId, clientId],
+  );
+
+  const resolveById = useCallback(async (receiptId: string): Promise<LookupOption | null> => {
+    try {
+      const r = await getReceiptDetail(receiptId);
+      return { value: r.id, label: `${r.grnNumber ?? r.id.slice(0, 8)} (${r.status})` };
+    } catch {
+      return null;
+    }
+  }, []);
+
+  return (
+    <SearchableLookup
+      {...(id !== undefined ? { id } : {})}
+      ariaLabel={ariaLabel}
+      value={value}
+      onChange={onChange}
+      fetchPage={fetchPage}
+      resolveById={resolveById}
+      emptyOptionLabel={emptyOptionLabel}
+      searchPlaceholder={searchPlaceholder}
+      required={required}
+      disabled={disabled}
     />
   );
 }

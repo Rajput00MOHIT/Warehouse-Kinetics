@@ -43,6 +43,7 @@ import {
   type StatusTone,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { ClientLookup } from '../../components/EntityLookups.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import {
   bulkCreateLocations,
@@ -1046,8 +1047,8 @@ export function WarehouseDetailPage() {
             />
           </FormField>
           {zoneClientMode === 'dedicated' ? (
-            <FormField id="z-client" label="Default Client ID" required>
-              <Input id="z-client" required value={zoneClientId} onChange={(e) => setZoneClientId(e.target.value)} placeholder="CLIENT-ACME" />
+            <FormField id="z-client" label="Default Client" required>
+              <ClientLookup id="z-client" value={zoneClientId} onChange={setZoneClientId} required />
             </FormField>
           ) : null}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)' }}>
@@ -1525,8 +1526,8 @@ export function WarehouseDetailPage() {
             />
           </FormField>
           {editZoneMode === 'dedicated' ? (
-            <FormField id="ez-client" label="Default Client ID" required>
-              <Input id="ez-client" required value={editZoneClientId} onChange={(e) => setEditZoneClientId(e.target.value)} />
+            <FormField id="ez-client" label="Default Client" required>
+              <ClientLookup id="ez-client" value={editZoneClientId} onChange={setEditZoneClientId} required />
             </FormField>
           ) : null}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)' }}>

@@ -21,6 +21,7 @@ import {
   useToast,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { GatePassLookup } from '../../components/EntityLookups.js';
 import { ApiClientError } from '../../services/apiClient.js';
 import { listCarrierAccounts } from '../../services/carrierClient.js';
 import {
@@ -651,11 +652,11 @@ export function ReverseShipmentPanel({
       {/* Link Gate Pass Drawer */}
       <Drawer open={gateOpen} onClose={() => setGateOpen(false)} title="Link Inbound Gate Pass">
         <form className="space-y-4" onSubmit={(e) => void handleLinkGatePass(e)}>
-          <FormField id="rev-gate-id" label="Gate Pass ID (UUID)" required>
-            <Input
+          <FormField id="rev-gate-id" label="Gate Pass" required>
+            <GatePassLookup
+              id="rev-gate-id"
               value={gatePassId}
-              onChange={(e) => setGatePassId(e.target.value)}
-              placeholder="Paste gate pass UUID..."
+              onChange={setGatePassId}
               required
             />
           </FormField>

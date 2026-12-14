@@ -1,12 +1,23 @@
-import { useState } from 'react';
-import type { LocationUtilization } from '@ops/contracts';
-import { Alert, FormField, Input, StatusBadge } from '@ops/ui';
+import { useEffect, useState } from 'react';
+import type { LocationUtilization, Warehouse } from '@ops/contracts';
+import { Alert, FormField, Select, StatusBadge } from '@ops/ui';
+import { useAuth } from '../../app/AuthContext.js';
 import { ScanInputBar } from '../../components/ScanInputBar.js';
 import { ScanShell } from '../../layouts/ScanShell.js';
-import { listCapacityLocations } from '../../services/scanApi.js';
+import { listCapacityLocations, listWarehouses } from '../../services/scanApi.js';
 
 export function ScanLocationCheckPage() {
-  const [warehouseId, setWarehouseId] = useState('');
+  const { user } = useAuth();
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const [warehouseId, setWarehouseId] = useState(user?.warehouseIds[0] ?? '');
+
+  useEffect(() => {
+    void listWarehouses().then((res) => {
+      const list = res.items ?? [];
+      setWarehouses(list);
+      setWarehouseId((prev) => prev || user?.warehouseIds[0] || list[0]?.id || '');
+    }).catch(() => undefined);
+  }, [user]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [match, setMatch] = useState<LocationUtilization | null>(null);
@@ -40,12 +51,15 @@ export function ScanLocationCheckPage() {
   return (
     <ScanShell title="Location Capacity Check" showBack backTo="/">
       <div className="space-y-3">
-        <FormField id="loc-wh" label="Warehouse ID (UUID)">
-          <Input
+        <FormField id="loc-wh" label="Warehouse">
+          <Select
             id="loc-wh"
-            placeholder="Warehouse UUID"
             value={warehouseId}
             onChange={(e) => setWarehouseId(e.target.value)}
+            options={[
+              { value: '', label: 'Select warehouse...' },
+              ...warehouses.map((w) => ({ value: w.id, label: `${w.code} — ${w.name}` })),
+            ]}
           />
         </FormField>
         <ScanInputBar

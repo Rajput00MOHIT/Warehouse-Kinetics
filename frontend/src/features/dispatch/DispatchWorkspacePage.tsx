@@ -34,7 +34,11 @@ import {
 import { useAuth } from '../../app/AuthContext.js';
 import { useSyncedWarehouseFilter } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
-import { OrderLookup } from '../../components/EntityLookups.js';
+import {
+  DispatchLoadLookup,
+  LocationLookup,
+  OrderLookup,
+} from '../../components/EntityLookups.js';
 import { ApiClientError } from '../../services/apiClient.js';
 import {
   cancelDispatchLoad,
@@ -616,26 +620,30 @@ export function DispatchWorkspacePage() {
                 </FormField>
               </div>
               <div className="w-56">
-                <FormField id="disp-order-filter" label="Order ID (UUID)">
-                  <Input
+                <FormField id="disp-order-filter" label="Outbound Order">
+                  <OrderLookup
+                    id="disp-order-filter"
+                    warehouseId={warehouseFilter || undefined}
                     value={orderIdFilter}
-                    onChange={(e) => {
-                      setOrderIdFilter(e.target.value);
+                    onChange={(val) => {
+                      setOrderIdFilter(val);
                       setShipPage(1);
                     }}
-                    placeholder="Filter by Order UUID..."
+                    emptyOptionLabel="All orders..."
                   />
                 </FormField>
               </div>
               <div className="w-56">
-                <FormField id="disp-load-filter" label="Load ID (UUID)">
-                  <Input
+                <FormField id="disp-load-filter" label="Dispatch Load">
+                  <DispatchLoadLookup
+                    id="disp-load-filter"
+                    warehouseId={warehouseFilter || undefined}
                     value={loadIdFilter}
-                    onChange={(e) => {
-                      setLoadIdFilter(e.target.value);
+                    onChange={(val) => {
+                      setLoadIdFilter(val);
                       setShipPage(1);
                     }}
-                    placeholder="Filter by Load UUID..."
+                    emptyOptionLabel="All loads..."
                   />
                 </FormField>
               </div>
@@ -810,11 +818,24 @@ export function DispatchWorkspacePage() {
             />
           </FormField>
           <div className="grid grid-cols-2 gap-3">
-            <FormField id="ship-loc-id" label="Dispatch Location ID (Optional)">
-              <Input value={shipLocId} onChange={(e) => setShipLocId(e.target.value)} placeholder="Dock UUID" />
+            <FormField id="ship-loc-id" label="Dispatch Dock (Optional)">
+              <LocationLookup
+                id="ship-loc-id"
+                warehouseId={warehouseFilter}
+                locationType="dock"
+                value={shipLocId}
+                onChange={setShipLocId}
+                emptyOptionLabel="Select dock..."
+              />
             </FormField>
-            <FormField id="ship-load-id" label="Dispatch Load ID (Optional)">
-              <Input value={shipLoadId} onChange={(e) => setShipLoadId(e.target.value)} placeholder="Load UUID" />
+            <FormField id="ship-load-id" label="Dispatch Load (Optional)">
+              <DispatchLoadLookup
+                id="ship-load-id"
+                warehouseId={warehouseFilter || undefined}
+                value={shipLoadId}
+                onChange={setShipLoadId}
+                emptyOptionLabel="Select load..."
+              />
             </FormField>
           </div>
           <FormField id="ship-consignee" label="Consignee Name (Optional)">
@@ -864,8 +885,15 @@ export function DispatchWorkspacePage() {
               ]}
             />
           </FormField>
-          <FormField id="load-loc-id" label="Dispatch Dock Location ID (Optional)">
-            <Input value={loadLocId} onChange={(e) => setLoadLocId(e.target.value)} placeholder="Dock UUID" />
+          <FormField id="load-loc-id" label="Dispatch Dock (Optional)">
+            <LocationLookup
+              id="load-loc-id"
+              warehouseId={loadWhId}
+              locationType="dock"
+              value={loadLocId}
+              onChange={setLoadLocId}
+              emptyOptionLabel="Select dock..."
+            />
           </FormField>
           <FormField id="load-carrier" label="Carrier Name">
             <Input value={loadCarrier} onChange={(e) => setLoadCarrier(e.target.value)} placeholder="e.g. DHL" />

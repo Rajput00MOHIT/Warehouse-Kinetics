@@ -27,7 +27,14 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useClientContext } from '../../app/ClientContext.js';
 import { useSyncedWarehouse } from '../../app/WarehouseContext.js';
+import {
+  ClientLookup,
+  LocationLookup,
+  ProductLookup,
+  WaveLookup,
+} from '../../components/EntityLookups.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
 import {
@@ -79,6 +86,8 @@ export function ReplenishmentWorkspacePage() {
   const canExecute = WH07_EXECUTE_ROLES.some((r) => roles.includes(r));
 
   const { warehouses, selectedWarehouseId, setSelectedWarehouseId } = useSyncedWarehouse();
+  const clientCtx = useClientContext();
+  const globalClientId = clientCtx?.selectedClientId ?? '';
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [summary, setSummary] = useState<ReplenishmentSummary | null>(null);
   const [policies, setPolicies] = useState<ReplenishmentPolicy[]>([]);
@@ -89,7 +98,13 @@ export function ReplenishmentWorkspacePage() {
 
   // Policy creation drawer
   const [policyDrawerOpen, setPolicyDrawerOpen] = useState(false);
-  const [policyClientId, setPolicyClientId] = useState('');
+  const [policyClientId, setPolicyClientId] = useState(globalClientId);
+
+  useEffect(() => {
+    if (globalClientId) {
+      setPolicyClientId((prev) => prev || globalClientId);
+    }
+  }, [globalClientId]);
   const [policyProductId, setPolicyProductId] = useState('');
   const [policyPickLocationId, setPolicyPickLocationId] = useState('');
   const [policyType, setPolicyType] = useState<ReplenishmentPolicyType>('min_max');
@@ -503,12 +518,13 @@ export function ReplenishmentWorkspacePage() {
             <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <h2 className="text-sm font-semibold text-slate-900">Wave Forward-Pick Readiness Check</h2>
               <div className="flex flex-wrap items-end gap-3">
-                <FormField id="wave-readiness-id" label="Wave ID (UUID)">
-                  <Input
+                <FormField id="wave-readiness-id" label="Pick Wave">
+                  <WaveLookup
                     id="wave-readiness-id"
+                    warehouseId={selectedWarehouseId || undefined}
                     value={waveIdInput}
-                    onChange={(e) => setWaveIdInput(e.target.value)}
-                    placeholder="Enter wave UUID to check or evaluate"
+                    onChange={setWaveIdInput}
+                    emptyOptionLabel="Select pick wave..."
                   />
                 </FormField>
                 <Button variant="secondary" onClick={() => void handleCheckWave()} disabled={checkingWave}>
@@ -582,17 +598,31 @@ export function ReplenishmentWorkspacePage() {
         title="Create Replenishment Policy"
       >
         <div className="space-y-4">
-          <FormField id="pol-client-id" label="Client ID">
-            <Input id="pol-client-id" value={policyClientId} onChange={(e) => setPolicyClientId(e.target.value)} />
+          <FormField id="pol-client-id" label="Client">
+            <ClientLookup
+              id="pol-client-id"
+              value={policyClientId}
+              onChange={(val) => {
+                setPolicyClientId(val);
+                setPolicyProductId('');
+              }}
+            />
           </FormField>
-          <FormField id="pol-product-id" label="Product ID">
-            <Input id="pol-product-id" value={policyProductId} onChange={(e) => setPolicyProductId(e.target.value)} />
+          <FormField id="pol-product-id" label="Product / SKU">
+            <ProductLookup
+              id="pol-product-id"
+              value={policyProductId}
+              onChange={setPolicyProductId}
+              clientId={policyClientId || undefined}
+            />
           </FormField>
-          <FormField id="pol-pick-loc-id" label="Forward-Pick Location ID">
-            <Input
+          <FormField id="pol-pick-loc-id" label="Forward-Pick Location">
+            <LocationLookup
               id="pol-pick-loc-id"
+              warehouseId={selectedWarehouseId}
+              locationType="picking"
               value={policyPickLocationId}
-              onChange={(e) => setPolicyPickLocationId(e.target.value)}
+              onChange={setPolicyPickLocationId}
             />
           </FormField>
           <FormField id="pol-type" label="Policy Type">
@@ -647,12 +677,13 @@ export function ReplenishmentWorkspacePage() {
             <Alert tone="info" title="Calculation Basis">
               <p className="text-xs">{selectedRec.explanation}</p>
             </Alert>
-            <FormField id="exec-source-id" label="Source Location ID">
-              <Input
+            <FormField id="exec-source-id" label="Source Location">
+              <LocationLookup
                 id="exec-source-id"
+                warehouseId={selectedRec.warehouseId}
                 value={execSourceInput}
-                onChange={(e) => setExecSourceInput(e.target.value)}
-                placeholder="Reserve source bin UUID"
+                onChange={setExecSourceInput}
+                emptyOptionLabel="Select reserve source bin..."
               />
             </FormField>
             <FormField

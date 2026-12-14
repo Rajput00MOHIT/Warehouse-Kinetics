@@ -25,6 +25,7 @@ import {
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
 import { useSyncedWarehouse } from '../../app/WarehouseContext.js';
+import { ReceiptLookup } from '../../components/EntityLookups.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
 import { listLocations } from '../../services/wh01Client.js';
@@ -514,12 +515,13 @@ export function CrossDockWorkspacePage() {
               />
             </FormField>
           ) : (
-            <FormField id="match-receipt-id" label="Receipt ID (Optional)">
-              <Input
+            <FormField id="match-receipt-id" label="Receipt / GRN (Optional)">
+              <ReceiptLookup
                 id="match-receipt-id"
-                placeholder="UUID of specific receipt"
+                warehouseId={selectedWarehouseId || undefined}
                 value={matchReceiptId}
-                onChange={(e) => setMatchReceiptId(e.target.value)}
+                onChange={setMatchReceiptId}
+                emptyOptionLabel="Select receipt..."
               />
             </FormField>
           )}

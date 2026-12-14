@@ -32,7 +32,7 @@ import {
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
 import { useSyncedWarehouseFilter } from '../../app/WarehouseContext.js';
-import { OrderLookup } from '../../components/EntityLookups.js';
+import { LocationLookup, OrderLookup } from '../../components/EntityLookups.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
 import {
@@ -647,11 +647,14 @@ export function PickingWorkspacePage() {
               required
             />
           </FormField>
-          <FormField id="mat-staging-id" label="Staging Location ID (Optional, informational only)">
-            <Input
+          <FormField id="mat-staging-id" label="Staging Location (Optional)">
+            <LocationLookup
+              id="mat-staging-id"
+              warehouseId={warehouseFilter}
+              locationType="staging"
               value={matStagingId}
-              onChange={(e) => setMatStagingId(e.target.value)}
-              placeholder="Optional staging bay UUID"
+              onChange={setMatStagingId}
+              emptyOptionLabel="Select staging bay..."
             />
           </FormField>
           <div className="flex justify-end gap-2">

@@ -27,6 +27,7 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { DispatchLoadLookup, LocationLookup } from '../../components/EntityLookups.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { CarrierBookingPanel } from './CarrierBookingPanel.js';
 import { ApiClientError } from '../../services/apiClient.js';
@@ -777,11 +778,24 @@ export function ShipmentDetailPage() {
         <form className="space-y-3" onSubmit={(e) => void handleUpdateMetadata(e)}>
           {editError && <Alert tone="danger" title="Update Failed">{editError}</Alert>}
           <div className="grid grid-cols-2 gap-3">
-            <FormField id="edit-loc" label="Dispatch Location ID">
-              <Input value={editLocId} onChange={(e) => setEditLocId(e.target.value)} placeholder="Optional Dock UUID" />
+            <FormField id="edit-loc" label="Dispatch Dock Location">
+              <LocationLookup
+                id="edit-loc"
+                warehouseId={shipment?.warehouseId}
+                locationType="dock"
+                value={editLocId}
+                onChange={setEditLocId}
+                emptyOptionLabel="Select dock..."
+              />
             </FormField>
-            <FormField id="edit-load" label="Dispatch Load ID">
-              <Input value={editLoadId} onChange={(e) => setEditLoadId(e.target.value)} placeholder="Optional Load UUID" />
+            <FormField id="edit-load" label="Dispatch Load">
+              <DispatchLoadLookup
+                id="edit-load"
+                warehouseId={shipment?.warehouseId}
+                value={editLoadId}
+                onChange={setEditLoadId}
+                emptyOptionLabel="Select load..."
+              />
             </FormField>
           </div>
           <div className="grid grid-cols-2 gap-3">

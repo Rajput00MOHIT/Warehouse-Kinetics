@@ -815,3 +815,9 @@ input[type='number'] {
   font-size: 12px;
   color: #334155;
 }
+
+.wk-drawer-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}

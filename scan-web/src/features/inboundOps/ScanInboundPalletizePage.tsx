@@ -1,17 +1,29 @@
-import { useState } from 'react';
-import type { InboundPallet } from '@ops/contracts';
-import { Alert, Button, FormField, Input, StatusBadge } from '@ops/ui';
+import { useEffect, useState } from 'react';
+import type { InboundPallet, Warehouse } from '@ops/contracts';
+import { Alert, Button, FormField, Input, Select, StatusBadge } from '@ops/ui';
+import { useAuth } from '../../app/AuthContext.js';
 import { ScanInputBar } from '../../components/ScanInputBar.js';
 import { ScanShell } from '../../layouts/ScanShell.js';
 import {
   addInboundPalletItemScan,
   closeInboundPalletScan,
   createInboundPalletScan,
+  listWarehouses,
   lookupProductBarcode,
 } from '../../services/scanApi.js';
 
 export function ScanInboundPalletizePage() {
-  const [warehouseId, setWarehouseId] = useState('');
+  const { user } = useAuth();
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const [warehouseId, setWarehouseId] = useState(user?.warehouseIds[0] ?? '');
+
+  useEffect(() => {
+    void listWarehouses().then((res) => {
+      const list = res.items ?? [];
+      setWarehouses(list);
+      setWarehouseId((prev) => prev || user?.warehouseIds[0] || list[0]?.id || '');
+    }).catch(() => undefined);
+  }, [user]);
   const [palletNumber, setPalletNumber] = useState('');
   const [pallet, setPallet] = useState<InboundPallet | null>(null);
   const [barcode, setBarcode] = useState('');
@@ -100,11 +112,15 @@ export function ScanInboundPalletizePage() {
 
       {!pallet ? (
         <form onSubmit={(e) => void handleCreatePallet(e)} className="mt-3 space-y-3">
-          <FormField id="plt-wh" label="Warehouse ID (UUID)">
-            <Input
+          <FormField id="plt-wh" label="Warehouse">
+            <Select
               id="plt-wh"
               value={warehouseId}
               onChange={(e) => setWarehouseId(e.target.value)}
+              options={[
+                { value: '', label: 'Select warehouse...' },
+                ...warehouses.map((w) => ({ value: w.id, label: `${w.code} — ${w.name}` })),
+              ]}
             />
           </FormField>
           <FormField id="plt-num" label="Scan / Enter Pallet LPN">

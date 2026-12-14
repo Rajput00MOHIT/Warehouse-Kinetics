@@ -27,7 +27,7 @@ import {
 import { useAuth } from '../../app/AuthContext.js';
 import { useSyncedWarehouse } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
-import { OrderLookup } from '../../components/EntityLookups.js';
+import { OrderLookup, WaveLookup } from '../../components/EntityLookups.js';
 import { ApiClientError } from '../../services/apiClient.js';
 import {
   assignToPutWall,
@@ -461,11 +461,23 @@ export function ConsolidationWorkspacePage() {
         title={`Assign to ${assignWall?.wallCode ?? ''}`}
       >
         <div className="space-y-4">
-          <FormField id="assign-wave" label="Wave ID (Optional)">
-            <Input id="assign-wave" value={assignWaveId} onChange={(e) => setAssignWaveId(e.target.value)} />
+          <FormField id="assign-wave" label="Pick Wave (Optional)">
+            <WaveLookup
+              id="assign-wave"
+              warehouseId={selectedWarehouseId || undefined}
+              value={assignWaveId}
+              onChange={setAssignWaveId}
+              emptyOptionLabel="Select pick wave..."
+            />
           </FormField>
-          <FormField id="assign-order" label="Order ID (Optional)">
-            <Input id="assign-order" value={assignOrderId} onChange={(e) => setAssignOrderId(e.target.value)} />
+          <FormField id="assign-order" label="Outbound Order (Optional)">
+            <OrderLookup
+              id="assign-order"
+              warehouseId={selectedWarehouseId || undefined}
+              value={assignOrderId}
+              onChange={setAssignOrderId}
+              emptyOptionLabel="Select outbound order..."
+            />
           </FormField>
           <Button onClick={() => void handleAssignSubmit()}>Assign Compartments</Button>
         </div>
