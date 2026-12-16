@@ -1,0 +1,13 @@
+---
+description: Frontend (@ops/web and @ops/scan-web) UX, automation, EntityLookups, and Ant Design CSS rules.
+globs: frontend/**/*.{ts,tsx,css},scan-web/**/*.{ts,tsx,css}
+alwaysApply: false
+---
+
+# Frontend & Handheld Scanner Standards
+
+1. **No Raw ID Inputs:** Use `WarehouseLookup`, `ClientLookup`, `ProductLookup`, `LocationLookup`, `OrderLookup`, `UserLookup`, `WaveLookup`, `ShipmentLookup`, `DispatchLoadLookup`, `GatePassLookup`, or `ReceiptLookup` from `frontend/src/components/EntityLookups.tsx`.
+2. **Context Auto-Fill:** Default Warehouse and Client fields from `useWarehouse()` / `useSyncedWarehouse()` and `useClientContext()`.
+3. **Ant Design System:** Use `#1677FF` primary (`#4096FF` hover), `#FFFFFF` background, `#F0F3FA` muted surface, `#E8F4FD` info surface, `#FCE9E9` danger surface, `#1F1F1F` / `#595959` text, `#F0F0F0` / `#D9D9D9` borders, and `8px`/`16px` corners.
+4. **No Inline Style Sprawl:** Put reusable layout classes in `frontend/src/styles/polished-ui.css` or `scan-web/src/styles/scan.css`. Never rely on missing Tailwind classes like `space-y-4` or `grid-cols-2` without CSS definitions.
+5. **Guidance Sync:** Ensure mutations use `apiFetch` so `wk:guidance-refresh` updates the Operational Guidance panel automatically.

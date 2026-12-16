@@ -11,6 +11,7 @@
     "migrate": "tsx --env-file=.env src/db/migrate.ts",
     "seed": "tsx --env-file=.env src/db/seed.ts",
     "seed:qa": "tsx --env-file=.env src/db/seed-qa.ts",
+    "seed:all": "tsx --env-file=.env src/db/seed-all-modules.ts",
     "db:start": "tsx src/db/dev-postgres.ts",
     "test": "node -e \"if (process.env.REQUIRE_DB_TESTS === 'true' && !process.env.DATABASE_URL) { console.error('DATABASE_URL is required when REQUIRE_DB_TESTS=true'); process.exit(1); }\" && vitest run --no-file-parallelism",
     "test:db": "node -e \"if (!process.env.DATABASE_URL) { console.error('DATABASE_URL is required for DB tests'); process.exit(1); }\" && vitest run --no-file-parallelism"

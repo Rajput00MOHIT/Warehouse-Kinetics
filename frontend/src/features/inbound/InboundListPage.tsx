@@ -6,6 +6,7 @@ import {
   StartReceiptSchema,
   WH04_BLIND_ROLES,
   WH04_PLAN_ROLES,
+  WH04_RECEIVE_ROLES,
   type Client,
   type InboundOrder,
   type InboundReferenceType,
@@ -30,13 +31,16 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedClientFilter } from '../../app/ClientContext.js';
 import { useSyncedWarehouseFilter } from '../../app/WarehouseContext.js';
+import { ClientLookup } from '../../components/EntityLookups.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
 import { listLocations } from '../../services/wh01Client.js';
 import { listClients } from '../../services/wh02Client.js';
 import {
   cancelInbound,
+  checkInInbound,
   completeInboundOrder,
   createInboundOrder,
   listInboundOrders,
@@ -55,6 +59,7 @@ export function InboundListPage() {
   const { hasAnyRole, canAccessWarehouse } = useAuth();
   const canPlan = hasAnyRole(WH04_PLAN_ROLES);
   const canBlind = hasAnyRole(WH04_BLIND_ROLES);
+  const canReceive = hasAnyRole(WH04_RECEIVE_ROLES);
 
   const [items, setItems] = useState<InboundOrder[]>([]);
   const { warehouses: allWarehouses, warehouseFilter, setWarehouseFilter } = useSyncedWarehouseFilter();
@@ -65,7 +70,7 @@ export function InboundListPage() {
   const [totalItems, setTotalItems] = useState(0);
 
   const [search, setSearch] = useState('');
-  const [clientFilter, setClientFilter] = useState('');
+  const { clientFilter, setClientFilter } = useSyncedClientFilter();
   const [statusFilter, setStatusFilter] = useState('');
 
   const [loading, setLoading] = useState(true);
@@ -101,20 +106,33 @@ export function InboundListPage() {
 
   const loadReferenceData = useCallback(async () => {
     try {
-      const clRes = await listClients({ pageSize: 100 });
+      const clRes = await listClients({
+        pageSize: 100,
+        ...(warehouseFilter ? { warehouseId: warehouseFilter } : {}),
+      });
       setClients(clRes.items);
-      if (!formClientId && clRes.items[0]) setFormClientId(clRes.items[0].id);
-      if (!blindClientId && clRes.items[0]) setBlindClientId(clRes.items[0].id);
+      if (formClientId && !clRes.items.some((c) => c.id === formClientId)) {
+        setFormClientId(clRes.items[0]?.id ?? '');
+      } else if (!formClientId && clRes.items[0]) {
+        setFormClientId(clRes.items[0].id);
+      }
+      if (blindClientId && !clRes.items.some((c) => c.id === blindClientId)) {
+        setBlindClientId(clRes.items[0]?.id ?? '');
+      } else if (!blindClientId && clRes.items[0]) {
+        setBlindClientId(clRes.items[0].id);
+      }
     } catch {
       // Non-fatal for table; listInboundOrders surfaces primary error
     }
-  }, [formClientId, blindClientId]);
+  }, [warehouseFilter, formClientId, blindClientId]);
 
   useEffect(() => {
     const defaultWh = warehouseFilter || warehouses[0]?.id || '';
-    if (defaultWh && !formWarehouseId) setFormWarehouseId(defaultWh);
-    if (defaultWh && !blindWarehouseId) setBlindWarehouseId(defaultWh);
-  }, [warehouseFilter, warehouses, formWarehouseId, blindWarehouseId]);
+    if (defaultWh) {
+      setFormWarehouseId(defaultWh);
+      setBlindWarehouseId(defaultWh);
+    }
+  }, [warehouseFilter, warehouses]);
 
   const loadInboundOrders = useCallback(async () => {
     setLoading(true);
@@ -276,6 +294,51 @@ export function InboundListPage() {
     }
   }
 
+  async function handleQuickStartReceiving(row: InboundOrder) {
+    try {
+      const locRes = await listLocations(row.warehouseId, {
+        page: 1,
+        pageSize: 50,
+        status: 'active',
+      });
+      const recLoc =
+        locRes.items.find((l) => l.locationType === 'receiving') ??
+        locRes.items.find((l) => l.locationType === 'dock') ??
+        locRes.items.find((l) => l.locationType === 'staging');
+      if (!recLoc) {
+        pushToast({
+          title: 'Receiving location required',
+          description: 'No active receiving, dock, or staging location found in this warehouse.',
+          tone: 'warning',
+        });
+        navigate(`/inbound/${row.id}`);
+        return;
+      }
+      if (row.status === 'expected') {
+        await checkInInbound(row.id, { version: row.version });
+      }
+      const receipt = await startReceivingSession({
+        warehouseId: row.warehouseId,
+        clientId: row.clientId,
+        inboundOrderId: row.id,
+        receivingLocationId: recLoc.id,
+        isBlindReceiving: false,
+      });
+      pushToast({
+        title: `Receiving ${receipt.grnNumber} started`,
+        description: `Checked in at ${recLoc.locationCode}. Ready to count stock.`,
+        tone: 'success',
+      });
+      navigate(`/inbound/receipts/${receipt.id}`);
+    } catch (err: unknown) {
+      pushToast({
+        title: 'Unable to start receiving',
+        description: err instanceof Error ? err.message : 'Please open the order to receive.',
+        tone: 'danger',
+      });
+    }
+  }
+
   async function handleCancelSubmit(e: FormEvent) {
     e.preventDefault();
     if (!cancelTarget) return;
@@ -357,6 +420,15 @@ export function InboundListPage() {
                   id: 'release',
                   label: 'Release to Dock',
                   onSelect: () => void handleQuickRelease(row),
+                },
+              ]
+            : []),
+          ...(canReceive && (row.status === 'expected' || row.status === 'arrived')
+            ? [
+                {
+                  id: 'quick-receive',
+                  label: row.status === 'expected' ? 'Arrive & Start Receiving' : 'Start Receiving',
+                  onSelect: () => void handleQuickStartReceiving(row),
                 },
               ]
             : []),
@@ -499,15 +571,20 @@ export function InboundListPage() {
           <FormField id="wh04-f-1" label="Warehouse" required>
             <Select
               value={formWarehouseId}
-              onChange={(e) => setFormWarehouseId(e.target.value)}
+              onChange={(e) => {
+                setFormWarehouseId(e.target.value);
+                setFormClientId('');
+              }}
               options={warehouses.map((w) => ({ value: w.id, label: `${w.code} — ${w.name}` }))}
             />
           </FormField>
           <FormField id="wh04-f-2" label="Client" required>
-            <Select
+            <ClientLookup
+              id="wh04-f-2"
+              warehouseId={formWarehouseId || undefined}
               value={formClientId}
-              onChange={(e) => setFormClientId(e.target.value)}
-              options={clients.map((c) => ({ value: c.id, label: `${c.code} — ${c.displayName}` }))}
+              onChange={setFormClientId}
+              required
             />
           </FormField>
           <FormField id="wh04-f-3" label="Reference Type" required>
@@ -575,15 +652,20 @@ export function InboundListPage() {
           <FormField id="wh04-f-8" label="Warehouse" required>
             <Select
               value={blindWarehouseId}
-              onChange={(e) => setBlindWarehouseId(e.target.value)}
+              onChange={(e) => {
+                setBlindWarehouseId(e.target.value);
+                setBlindClientId('');
+              }}
               options={warehouses.map((w) => ({ value: w.id, label: `${w.code} — ${w.name}` }))}
             />
           </FormField>
           <FormField id="wh04-f-9" label="Client" required>
-            <Select
+            <ClientLookup
+              id="wh04-f-9"
+              warehouseId={blindWarehouseId || undefined}
               value={blindClientId}
-              onChange={(e) => setBlindClientId(e.target.value)}
-              options={clients.map((c) => ({ value: c.id, label: `${c.code} — ${c.displayName}` }))}
+              onChange={setBlindClientId}
+              required
             />
           </FormField>
           <FormField id="wh04-f-10" label="Receiving Location (Dock / Receiving Bay)" required>

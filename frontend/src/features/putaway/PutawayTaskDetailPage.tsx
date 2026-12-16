@@ -42,6 +42,7 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { LocationLookup } from '../../components/EntityLookups.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
 import { listLocations, listWarehouses } from '../../services/wh01Client.js';
@@ -1033,11 +1034,12 @@ export function PutawayTaskDetailPage() {
                 }))}
               />
             ) : (
-              <Input
+              <LocationLookup
                 id="place-location"
+                warehouseId={task?.warehouseId ?? ''}
                 value={actualLocationId}
-                onChange={(e) => setActualLocationId(e.target.value)}
-                placeholder="Destination Location UUID"
+                onChange={setActualLocationId}
+                emptyOptionLabel="Select destination bin..."
               />
             )}
           </FormField>

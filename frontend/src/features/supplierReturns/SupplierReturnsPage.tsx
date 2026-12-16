@@ -87,7 +87,11 @@ export function SupplierReturnsPage() {
     setCreateOpen(true);
     try {
       const [clRes, prRes, locRes] = await Promise.all([
-        listClients({ page: 1, pageSize: 100 }),
+        listClients({
+          page: 1,
+          pageSize: 100,
+          ...(selectedWarehouseId ? { warehouseId: selectedWarehouseId } : {}),
+        }),
         listProducts({ page: 1, pageSize: 100 }),
         selectedWarehouseId ? listLocations(selectedWarehouseId, { page: 1, pageSize: 100 }) : Promise.resolve({ items: [] as Location[] }),
       ]);

@@ -298,6 +298,15 @@ export function GateWorkspacePage() {
       try {
         const docks = await listDockSlots(pass.warehouseId);
         setDockSlots(docks);
+        if (!pass.dockLocationId) {
+          const freeDock = docks.find((d) => d.occupancyStatus === 'available');
+          if (freeDock) {
+            setAssignDockForm((prev) => ({
+              ...prev,
+              dockLocationId: prev.dockLocationId || freeDock.id,
+            }));
+          }
+        }
       } catch {
         // ignore
       }
@@ -735,64 +744,64 @@ export function GateWorkspacePage() {
         ) : undefined
       }
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      <div className="wk-stack-lg">
         {/* KPI Summary Cards */}
         {summary && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '16px' }}>
+          <div className="wk-kpi-grid">
             <Card>
               <CardBody className="p-4">
-                <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-text-secondary)', display: 'flex', justifyContent: 'space-between' }}>
+                <div className="wk-kpi-head">
                   <span>ACTIVE IN YARD</span>
-                  <Truck size={16} style={{ color: 'var(--color-primary-600)' }} />
+                  <Truck size={16} color="var(--color-primary)" />
                 </div>
-                <div style={{ fontSize: '24px', fontWeight: 700, marginTop: '4px' }}>{summary.totalActiveInYard}</div>
-                <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>Vehicles inside facility</div>
+                <div className="wk-kpi-value">{summary.totalActiveInYard}</div>
+                <div className="wk-kpi-sub">Vehicles inside facility</div>
               </CardBody>
             </Card>
 
             <Card>
               <CardBody className="p-4">
-                <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-text-secondary)', display: 'flex', justifyContent: 'space-between' }}>
+                <div className="wk-kpi-head">
                   <span>WAITING CHECK-IN</span>
-                  <Clock size={16} style={{ color: 'var(--color-warning-text)' }} />
+                  <Clock size={16} color="var(--color-warning)" />
                 </div>
-                <div style={{ fontSize: '24px', fontWeight: 700, marginTop: '4px' }}>{summary.waitingCheckIn}</div>
-                <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>Pre-registered at gate</div>
+                <div className="wk-kpi-value">{summary.waitingCheckIn}</div>
+                <div className="wk-kpi-sub">Pre-registered at gate</div>
               </CardBody>
             </Card>
 
             <Card>
               <CardBody className="p-4">
-                <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-text-secondary)', display: 'flex', justifyContent: 'space-between' }}>
+                <div className="wk-kpi-head">
                   <span>AT DOCK</span>
-                  <MapPin size={16} style={{ color: 'var(--color-success-text)' }} />
+                  <MapPin size={16} color="var(--color-success)" />
                 </div>
-                <div style={{ fontSize: '24px', fontWeight: 700, marginTop: '4px' }}>{summary.atDock}</div>
-                <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>Currently loading/unloading</div>
+                <div className="wk-kpi-value">{summary.atDock}</div>
+                <div className="wk-kpi-sub">Currently loading/unloading</div>
               </CardBody>
             </Card>
 
             <Card>
               <CardBody className="p-4">
-                <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-text-secondary)', display: 'flex', justifyContent: 'space-between' }}>
+                <div className="wk-kpi-head">
                   <span>DEPARTED TODAY</span>
-                  <CheckCircle2 size={16} style={{ color: 'var(--color-text-secondary)' }} />
+                  <CheckCircle2 size={16} color="var(--color-text-secondary)" />
                 </div>
-                <div style={{ fontSize: '24px', fontWeight: 700, marginTop: '4px' }}>{summary.checkedOutToday}</div>
-                <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>Completed gate passes</div>
+                <div className="wk-kpi-value">{summary.checkedOutToday}</div>
+                <div className="wk-kpi-sub">Completed gate passes</div>
               </CardBody>
             </Card>
 
             <Card>
               <CardBody className="p-4">
-                <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--color-text-secondary)', display: 'flex', justifyContent: 'space-between' }}>
+                <div className="wk-kpi-head">
                   <span>AVG DWELL TIME</span>
-                  <Clock size={16} style={{ color: 'var(--color-info-text)' }} />
+                  <Clock size={16} color="var(--color-info)" />
                 </div>
-                <div style={{ fontSize: '24px', fontWeight: 700, marginTop: '4px' }}>
+                <div className="wk-kpi-value">
                   {formatDwellTime(summary.avgDwellTimeMinutes)}
                 </div>
-                <div style={{ fontSize: '11px', color: 'var(--color-text-secondary)', marginTop: '2px' }}>Gate entry to exit</div>
+                <div className="wk-kpi-sub">Gate entry to exit</div>
               </CardBody>
             </Card>
           </div>

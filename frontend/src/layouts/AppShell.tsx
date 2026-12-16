@@ -668,11 +668,18 @@ export function AppShell({
                 className="ops-select app-header-scope"
                 style={{ maxWidth: 190, height: 32, fontSize: 'var(--text-xs)' }}
               >
-                {warehouses.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.code} — {w.name}
-                  </option>
-                ))}
+                {warehouses
+                  .filter(
+                    (w) =>
+                      !clientCtx?.allocatedWarehouseIds ||
+                      clientCtx.allocatedWarehouseIds.includes(w.id) ||
+                      w.id === selectedWarehouseId,
+                  )
+                  .map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.code} — {w.name}
+                    </option>
+                  ))}
               </select>
             ) : warehouseContext ? (
               <span className="app-header-scope">

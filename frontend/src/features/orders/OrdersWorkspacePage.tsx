@@ -32,7 +32,13 @@ import { useAuth } from '../../app/AuthContext.js';
 import { ClientLookup, ProductLookup, WarehouseLookup } from '../../components/EntityLookups.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { listInventoryBalances } from '../../services/wh06Client.js';
-import { createOrder, listOrders, listReservationEvents } from '../../services/wh08Client.js';
+import {
+  allocateOrder,
+  createOrder,
+  listOrders,
+  listReservationEvents,
+  releaseOrderToPicking,
+} from '../../services/wh08Client.js';
 import { formatStatusLabel, ORDER_STATUS_TONE, PRIORITY_TONE } from './orderStatus.js';
 
 function LineStockIndicator({
@@ -258,6 +264,37 @@ export function OrdersWorkspacePage() {
     }
   };
 
+  const handleAllocateAndRelease = async (row: OutboundOrder) => {
+    try {
+      let current = row;
+      if (['draft', 'pending_allocation', 'partially_allocated'].includes(current.status)) {
+        const res = await allocateOrder(current.id, { version: current.version });
+        current = res.order;
+      }
+      if (current.status === 'allocated' || current.status === 'partially_allocated') {
+        await releaseOrderToPicking(current.id, { version: current.version });
+        pushToast({
+          tone: 'success',
+          title: `${row.orderNumber} allocated & released`,
+          description: 'Ready for picking in WH-09.',
+        });
+      } else {
+        pushToast({
+          tone: 'info',
+          title: `${row.orderNumber} allocation updated`,
+          description: `Current status: ${current.status.replace(/_/g, ' ')}.`,
+        });
+      }
+      await load();
+    } catch (err) {
+      pushToast({
+        tone: 'danger',
+        title: 'Allocate & Release failed',
+        description: err instanceof Error ? err.message : 'Unable to process order.',
+      });
+    }
+  };
+
   const orderColumns: ColumnDef<OutboundOrder>[] = [
     {
       key: 'orderNumber',
@@ -303,6 +340,24 @@ export function OrdersWorkspacePage() {
       header: 'Updated',
       render: (row) => new Date(row.updatedAt).toLocaleString(),
     },
+    ...(canManage
+      ? [
+          {
+            key: 'actions',
+            header: 'Actions',
+            render: (row: OutboundOrder) =>
+              ['draft', 'pending_allocation', 'partially_allocated', 'allocated'].includes(row.status) ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void handleAllocateAndRelease(row)}
+                >
+                  {row.status === 'allocated' ? 'Release to Pick' : 'Allocate & Release'}
+                </Button>
+              ) : null,
+          },
+        ]
+      : []),
   ];
 
   const eventColumns: ColumnDef<ReservationEvent>[] = [
@@ -538,6 +593,7 @@ export function OrdersWorkspacePage() {
               <WarehouseLookup
                 id="wh08-create-wh"
                 ariaLabel="Order Warehouse"
+                clientId={formClientId || undefined}
                 value={formWarehouseId}
                 onChange={(val) => setFormWarehouseId(val)}
                 required
@@ -546,6 +602,7 @@ export function OrdersWorkspacePage() {
             <FormField id="wh08-create-client" label="Client" required>
               <ClientLookup
                 id="wh08-create-client"
+                warehouseId={formWarehouseId || undefined}
                 value={formClientId}
                 onChange={(val) => setFormClientId(val)}
                 required

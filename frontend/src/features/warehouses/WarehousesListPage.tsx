@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
-import { MoreHorizontal, Plus } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowRight, CheckCircle2, MoreHorizontal, Plus, X } from 'lucide-react';
 import {
   WH01_STATUS_ROLES,
   WH01_WRITE_ROLES,
@@ -35,6 +35,11 @@ import {
   createWarehouse,
   listWarehouses,
 } from '../../services/wh01Client.js';
+import {
+  autoBootstrapWarehouseLayout,
+  getDefaultTimezone,
+  getTimezoneOptions,
+} from './warehouseBootstrap.js';
 
 const STATUS_TONE: Record<WarehouseStatus, StatusTone> = {
   active: 'success',
@@ -99,6 +104,7 @@ const WORKING_DAYS = [
 ] as const;
 
 export function WarehousesListPage() {
+  const navigate = useNavigate();
   const { hasAnyRole } = useAuth();
   const canWrite = hasAnyRole(WH01_WRITE_ROLES);
   const canChangeStatus = hasAnyRole(WH01_STATUS_ROLES);
@@ -120,7 +126,7 @@ export function WarehousesListPage() {
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [warehouseType, setWarehouseType] = useState<WarehouseType>('3pl_multi_client');
-  const [timezone, setTimezone] = useState('Asia/Kolkata');
+  const [timezone, setTimezone] = useState(() => getDefaultTimezone());
   const [workingDays, setWorkingDays] = useState<string[]>([
     'mon',
     'tue',
@@ -130,8 +136,15 @@ export function WarehousesListPage() {
     'sat',
   ]);
   const [shifts, setShifts] = useState<Array<{ name: string; startTime: string; endTime: string }>>([
-    { name: '', startTime: '09:00', endTime: '18:00' },
+    { name: 'General Shift', startTime: '09:00', endTime: '18:00' },
   ]);
+  const [autoSetupLayout, setAutoSetupLayout] = useState(true);
+  const [createdBanner, setCreatedBanner] = useState<{
+    warehouse: Warehouse;
+    zonesCreated: number;
+    locationsCreated: number;
+    warnings: string[];
+  } | null>(null);
   const [addressLine1, setAddressLine1] = useState('');
   const [city, setCity] = useState('');
   const [stateName, setStateName] = useState('');
@@ -186,7 +199,7 @@ export function WarehousesListPage() {
     setSubmitting(true);
     setFormError(null);
     try {
-      await createWarehouse({
+      const created = await createWarehouse({
         code,
         name,
         warehouseType,
@@ -207,7 +220,39 @@ export function WarehousesListPage() {
         ...(description.trim() ? { description: description.trim() } : {}),
         activateImmediately,
       });
-      pushToast({ title: 'Warehouse created', description: `${code.toUpperCase()} is ready.`, tone: 'success' });
+      let zonesCreated = 0;
+      let locationsCreated = 0;
+      let warnings: string[] = [];
+
+      if (autoSetupLayout) {
+        const boot = await autoBootstrapWarehouseLayout(created.id);
+        zonesCreated = boot.zonesCreated;
+        locationsCreated = boot.locationsCreated;
+        warnings = boot.warnings;
+      }
+
+      setCreatedBanner({
+        warehouse: created,
+        zonesCreated,
+        locationsCreated,
+        warnings,
+      });
+
+      if (warnings.length > 0) {
+        pushToast({
+          title: `Warehouse ${created.code} created`,
+          description: `Created with ${zonesCreated} zones & ${locationsCreated} locations (${warnings.length} layout note).`,
+          tone: 'warning',
+        });
+      } else {
+        pushToast({
+          title: 'Warehouse created',
+          description: autoSetupLayout
+            ? `${created.code} created with ${zonesCreated} zones & ${locationsCreated} starter locations.`
+            : `${created.code} is ready.`,
+          tone: 'success',
+        });
+      }
       setCreateOpen(false);
       setCode('');
       setName('');
@@ -217,7 +262,7 @@ export function WarehousesListPage() {
       setPostalCode('');
       setGln('');
       setDescription('');
-      setShifts([{ name: '', startTime: '09:00', endTime: '18:00' }]);
+      setShifts([{ name: 'General Shift', startTime: '09:00', endTime: '18:00' }]);
       await load();
     } catch (err: unknown) {
       setFormError(err instanceof Error ? err.message : 'Failed to create warehouse.');
@@ -444,6 +489,54 @@ export function WarehousesListPage() {
         }
         : {})}
     >
+      {createdBanner ? (
+        <div className="wk-created-card" role="status" aria-live="polite">
+          <div className="wk-created-card__left">
+            <div className="wk-created-card__icon">
+              <CheckCircle2 size={20} />
+            </div>
+            <div>
+              <h3 className="wk-created-card__title">
+                Warehouse {createdBanner.warehouse.code} Created
+              </h3>
+              <p className="wk-created-card__desc">
+                <strong>{createdBanner.warehouse.name}</strong> is ready
+                {createdBanner.zonesCreated > 0 || createdBanner.locationsCreated > 0
+                  ? ` with ${createdBanner.zonesCreated} starter zone(s) and ${createdBanner.locationsCreated} operational location(s).`
+                  : '.'}{' '}
+                <strong>Next step:</strong> Review zones & bins or onboard a client for this warehouse.
+                {createdBanner.warnings.length > 0 ? ` (${createdBanner.warnings[0]})` : ''}
+              </p>
+              <div className="wk-created-card__actions">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => navigate(`/warehouses/${createdBanner.warehouse.id}`)}
+                >
+                  Open {createdBanner.warehouse.code}
+                  <ArrowRight size={14} style={{ marginLeft: 4 }} />
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => navigate('/clients')}
+                >
+                  Onboard Client
+                </Button>
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="wk-created-card__close"
+            aria-label="Dismiss created warehouse card"
+            onClick={() => setCreatedBanner(null)}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      ) : null}
+
       <TableToolbar
         searchValue={search}
         onSearchChange={(val) => {
@@ -503,10 +596,7 @@ export function WarehousesListPage() {
       />
 
       <Drawer open={createOpen} title="Create Warehouse" onClose={() => setCreateOpen(false)}>
-        <form
-          onSubmit={(e) => void handleCreate(e)}
-          style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}
-        >
+        <form onSubmit={(e) => void handleCreate(e)} className="wk-drawer-form">
           {formError ? (
             <div className="ops-error-text" role="alert">
               {formError}
@@ -543,17 +633,30 @@ export function WarehousesListPage() {
           </FormField>
 
           <FormField id="wh-tz" label="Timezone" required>
-            <Input
+            <Select
               id="wh-tz"
-              required
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
+              options={getTimezoneOptions()}
             />
           </FormField>
 
           <div className="ops-field">
-            <span className="ops-label">Working Days</span>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span className="ops-label">Working Days</span>
+              <div className="wk-wh-preset-row">
+                <Button type="button" size="sm" variant="ghost" onClick={() => setWorkingDays(['mon', 'tue', 'wed', 'thu', 'fri'])}>
+                  Mon–Fri
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setWorkingDays(['mon', 'tue', 'wed', 'thu', 'fri', 'sat'])}>
+                  Mon–Sat
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setWorkingDays(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'])}>
+                  24×7
+                </Button>
+              </div>
+            </div>
+            <div className="wk-wh-days-row">
               {WORKING_DAYS.map((day) => (
                 <Checkbox
                   key={day.id}
@@ -570,18 +673,55 @@ export function WarehousesListPage() {
           </div>
 
           <div className="field-group">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
               <label className="field-label">Configured Shifts (24h) *</label>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={() =>
-                  setShifts((prev) => [...prev, { name: '', startTime: '14:00', endTime: '22:00' }])
-                }
-              >
-                + Add Shift
-              </Button>
+              <div className="wk-wh-preset-row">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setShifts([{ name: 'General Shift', startTime: '09:00', endTime: '18:00' }])}
+                >
+                  9–6
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    setShifts([
+                      { name: 'Morning', startTime: '06:00', endTime: '14:00' },
+                      { name: 'Evening', startTime: '14:00', endTime: '22:00' },
+                    ])
+                  }
+                >
+                  2-Shift
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    setShifts([
+                      { name: 'Morning', startTime: '06:00', endTime: '14:00' },
+                      { name: 'Evening', startTime: '14:00', endTime: '22:00' },
+                      { name: 'Night', startTime: '22:00', endTime: '06:00' },
+                    ])
+                  }
+                >
+                  3-Shift 24×7
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    setShifts((prev) => [...prev, { name: '', startTime: '14:00', endTime: '22:00' }])
+                  }
+                >
+                  + Add Shift
+                </Button>
+              </div>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
               {shifts.map((shift, idx) => {
@@ -589,15 +729,7 @@ export function WarehousesListPage() {
                 const validTimes = isTimeFmt(shift.startTime) && isTimeFmt(shift.endTime) && shift.startTime !== shift.endTime;
                 const isOvernight = validTimes && shift.endTime < shift.startTime;
                 return (
-                  <div
-                    key={idx}
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: '1.4fr 1fr 1fr auto',
-                      gap: 'var(--space-2)',
-                      alignItems: 'end',
-                    }}
-                  >
+                  <div key={idx} className="wk-wh-shift-row">
                     <FormField id={`wh-shift-name-${idx}`} label={idx === 0 ? 'Shift Name' : ''} required>
                       <Input
                         id={`wh-shift-name-${idx}`}
@@ -722,6 +854,12 @@ export function WarehousesListPage() {
             </FormField>
           </div>
 
+          <Checkbox
+            label="Auto-setup starter zones & operational locations (Dock, Receiving, Staging, Quarantine, Dispatch, Bin)"
+            checked={autoSetupLayout}
+            onChange={(e) => setAutoSetupLayout(e.target.checked)}
+          />
+
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
             <Switch
               label="Activate immediately"
@@ -731,7 +869,7 @@ export function WarehousesListPage() {
             <span style={{ fontSize: 'var(--text-sm)' }}>Activate immediately</span>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)', marginTop: 'var(--space-2)' }}>
+          <div className="wk-drawer-footer">
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>
               Cancel
             </Button>

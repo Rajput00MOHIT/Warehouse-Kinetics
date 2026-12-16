@@ -7,6 +7,7 @@ import {
   type DispatchExceptionResolutionAction,
   type DispatchExceptionType,
   type DispatchSummary,
+  type PackPackage,
   type Shipment,
   type ShipmentPackage,
   type ShipmentStatus,
@@ -14,6 +15,7 @@ import {
 import {
   Alert,
   Button,
+  Checkbox,
   DataTable,
   Drawer,
   EmptyState,
@@ -31,6 +33,7 @@ import { DispatchLoadLookup, LocationLookup } from '../../components/EntityLooku
 import { AppShell } from '../../layouts/AppShell.js';
 import { CarrierBookingPanel } from './CarrierBookingPanel.js';
 import { ApiClientError } from '../../services/apiClient.js';
+import { listPackPackages } from '../../services/wh10Client.js';
 import {
   assignShipment,
   assignShipmentPackages,
@@ -100,8 +103,30 @@ export function ShipmentDetailPage() {
   const [editError, setEditError] = useState<string | null>(null);
 
   const [assignPkgOpen, setAssignPkgOpen] = useState(false);
-  const [assignPkgIdsText, setAssignPkgIdsText] = useState('');
+  const [sealedPackages, setSealedPackages] = useState<PackPackage[]>([]);
+  const [selectedPkgIds, setSelectedPkgIds] = useState<string[]>([]);
+  const [loadingSealedPkgs, setLoadingSealedPkgs] = useState(false);
   const [assignPkgError, setAssignPkgError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!assignPkgOpen || !shipment) return;
+    setLoadingSealedPkgs(true);
+    void listPackPackages({
+      warehouseId: shipment.warehouseId,
+      orderId: shipment.orderId,
+      status: 'sealed',
+      page: 1,
+      pageSize: 100,
+    })
+      .then((res) => {
+        const assigned = new Set((shipment.packages ?? []).map((p) => p.packageId));
+        const available = (res.items ?? []).filter((p) => !assigned.has(p.id));
+        setSealedPackages(available);
+        setSelectedPkgIds(available.map((p) => p.id));
+      })
+      .catch(() => setSealedPackages([]))
+      .finally(() => setLoadingSealedPkgs(false));
+  }, [assignPkgOpen, shipment]);
 
   const [verifyingPkg, setVerifyingPkg] = useState<ShipmentPackage | null>(null);
   const [scanLpn, setScanLpn] = useState('');
@@ -249,20 +274,16 @@ export function ShipmentDetailPage() {
     e.preventDefault();
     if (!shipment || actionPending) return;
     setAssignPkgError(null);
-    const ids = assignPkgIdsText
-      .split(/[\s,]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (ids.length === 0) {
-      setAssignPkgError('Enter at least one package UUID.');
+    if (selectedPkgIds.length === 0) {
+      setAssignPkgError('Select at least one sealed package.');
       return;
     }
     setActionPending(true);
     try {
-      await assignShipmentPackages(shipment.id, { packageIds: ids, version: shipment.version });
-      pushToast({ tone: 'success', title: 'Packages assigned to shipment' });
+      await assignShipmentPackages(shipment.id, { packageIds: selectedPkgIds, version: shipment.version });
+      pushToast({ tone: 'success', title: `${selectedPkgIds.length} package(s) assigned to shipment` });
       setAssignPkgOpen(false);
-      setAssignPkgIdsText('');
+      setSelectedPkgIds([]);
       await loadAll();
     } catch (err) {
       setAssignPkgError(err instanceof ApiClientError ? err.message : 'Failed to assign packages.');
@@ -705,7 +726,7 @@ export function ShipmentDetailPage() {
                   variant="secondary"
                   disabled={actionPending}
                   onClick={() => {
-                    setAssignPkgIdsText('');
+                    setSelectedPkgIds([]);
                     setAssignPkgError(null);
                     setAssignPkgOpen(true);
                   }}
@@ -844,17 +865,50 @@ export function ShipmentDetailPage() {
 
       {/* Assign Packages Drawer */}
       <Drawer open={assignPkgOpen} onClose={() => setAssignPkgOpen(false)} title="Assign Sealed Packages">
-        <form className="space-y-4" onSubmit={(e) => void handleAssignPackages(e)}>
+        <form className="wk-drawer-form" onSubmit={(e) => void handleAssignPackages(e)}>
           {assignPkgError && <Alert tone="danger" title="Error">{assignPkgError}</Alert>}
-          <FormField id="assign-pkg-ids" label="Package UUID(s) (comma or newline separated)" required>
-            <Input
-              value={assignPkgIdsText}
-              onChange={(e) => setAssignPkgIdsText(e.target.value)}
-              placeholder="UUID1, UUID2..."
-              required
-            />
-          </FormField>
-          <div className="flex justify-end gap-2">
+          {loadingSealedPkgs ? (
+            <LoadingState message="Loading sealed packages for this order..." />
+          ) : sealedPackages.length === 0 ? (
+            <Alert tone="info" title="No unassigned sealed packages">
+              Seal packages in Packing (WH-10) for this order first, then assign them here.
+            </Alert>
+          ) : (
+            <div className="wk-stack-md">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 12, fontWeight: 600 }}>
+                  {selectedPkgIds.length} of {sealedPackages.length} sealed package(s) selected
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    setSelectedPkgIds(
+                      selectedPkgIds.length === sealedPackages.length
+                        ? []
+                        : sealedPackages.map((p) => p.id),
+                    )
+                  }
+                >
+                  {selectedPkgIds.length === sealedPackages.length ? 'Clear All' : 'Select All'}
+                </Button>
+              </div>
+              {sealedPackages.map((pkg) => (
+                <Checkbox
+                  key={pkg.id}
+                  label={`${pkg.lpnCode ?? pkg.packageNumber} · ${pkg.cartonTypeCode ?? 'Carton'}`}
+                  checked={selectedPkgIds.includes(pkg.id)}
+                  onChange={(e) =>
+                    setSelectedPkgIds((prev) =>
+                      e.target.checked ? [...prev, pkg.id] : prev.filter((id) => id !== pkg.id),
+                    )
+                  }
+                />
+              ))}
+            </div>
+          )}
+          <div className="wk-drawer-footer">
             <Button type="button" variant="secondary" onClick={() => setAssignPkgOpen(false)}>
               Cancel
             </Button>

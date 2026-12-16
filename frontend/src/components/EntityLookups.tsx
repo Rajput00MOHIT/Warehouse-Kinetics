@@ -33,10 +33,12 @@ export interface EntityLookupProps {
 
 export interface WarehouseLookupProps extends EntityLookupProps {
   statusFilter?: 'active' | 'inactive' | undefined;
+  clientId?: string | undefined;
 }
 
 export interface ClientLookupProps extends EntityLookupProps {
   statusFilter?: 'active' | 'onboarding' | 'suspended' | 'offboarded' | undefined;
+  warehouseId?: string | undefined;
 }
 
 export function WarehouseLookup({
@@ -48,6 +50,7 @@ export function WarehouseLookup({
   required = false,
   disabled = false,
   statusFilter,
+  clientId,
 }: WarehouseLookupProps) {
   const { canAccessWarehouse } = useAuth();
 
@@ -66,6 +69,7 @@ export function WarehouseLookup({
         pageSize,
         ...(search ? { search } : {}),
         ...(statusFilter ? { status: statusFilter } : {}),
+        ...(clientId ? { clientId } : {}),
       });
       const items = (res.items ?? [])
         .filter((w) => canAccessWarehouse(w.id))
@@ -80,7 +84,7 @@ export function WarehouseLookup({
         totalItems: res.pagination?.totalItems ?? items.length,
       };
     },
-    [canAccessWarehouse, statusFilter],
+    [canAccessWarehouse, statusFilter, clientId],
   );
 
   const resolveById = useCallback(
@@ -117,6 +121,7 @@ export function ClientLookup({
   required = false,
   disabled = false,
   statusFilter,
+  warehouseId,
 }: ClientLookupProps) {
   const fetchPage = useCallback(
     async ({
@@ -133,6 +138,7 @@ export function ClientLookup({
         pageSize,
         ...(search ? { search } : {}),
         ...(statusFilter ? { status: statusFilter } : {}),
+        ...(warehouseId ? { warehouseId } : {}),
       });
       const items = (res.items ?? []).map((c) => ({
         value: c.id,
@@ -145,7 +151,7 @@ export function ClientLookup({
         totalItems: res.pagination?.totalItems ?? items.length,
       };
     },
-    [statusFilter],
+    [statusFilter, warehouseId],
   );
 
   const resolveById = useCallback(async (clientId: string): Promise<LookupOption | null> => {

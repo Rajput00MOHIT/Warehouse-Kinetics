@@ -36,6 +36,7 @@ import {
   type StatusTone,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedClientFilter } from '../../app/ClientContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
 import { listWarehouses } from '../../services/wh01Client.js';
@@ -67,7 +68,7 @@ export function ProductsListPage() {
 
   const [search, setSearch] = useState('');
   const [warehouseFilter, setWarehouseFilter] = useState('');
-  const [clientFilter, setClientFilter] = useState('');
+  const { clientFilter, setClientFilter } = useSyncedClientFilter();
   const [statusFilter, setStatusFilter] = useState('');
   const [envFilter, setEnvFilter] = useState('');
   const [trackingFilter, setTrackingFilter] = useState('');
@@ -103,7 +104,8 @@ export function ProductsListPage() {
   const [widthCm, setWidthCm] = useState('');
   const [heightCm, setHeightCm] = useState('');
   const [primaryBarcodeValue, setPrimaryBarcodeValue] = useState('');
-  const [primaryBarcodeType, setPrimaryBarcodeType] = useState<BarcodeType>('EAN13');
+  const [primaryBarcodeType, setPrimaryBarcodeType] = useState<BarcodeType>('CODE128');
+  const [autoGenerateBarcode, setAutoGenerateBarcode] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -240,7 +242,14 @@ export function ProductsListPage() {
             barcodeType: primaryBarcodeType,
           },
         }
-        : {}),
+        : autoGenerateBarcode && skuCode.trim()
+          ? {
+            primaryBarcode: {
+              barcodeValue: `WK-${skuCode.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '')}`,
+              barcodeType: primaryBarcodeType === 'EAN13' ? 'CODE128' : primaryBarcodeType,
+            },
+          }
+          : {}),
     };
 
     const parsed = CreateProductSchema.safeParse(rawPayload);
@@ -867,12 +876,18 @@ export function ProductsListPage() {
           </div>
 
           <div className="grid-2">
-            <FormField id="p-bc-val" label="Primary Barcode">
+            <FormField
+              id="p-bc-val"
+              label="Primary Barcode"
+              {...(autoGenerateBarcode && !primaryBarcodeValue.trim()
+                ? { helperText: 'Auto-generates WK-<SKU> if left blank' }
+                : {})}
+            >
               <Input
                 id="p-bc-val"
                 value={primaryBarcodeValue}
                 onChange={(e) => setPrimaryBarcodeValue(e.target.value)}
-                placeholder="8901234567890"
+                placeholder={autoGenerateBarcode ? 'Auto-generated from SKU' : '8901234567890'}
               />
             </FormField>
             <FormField id="p-bc-type" label="Barcode Type">
@@ -890,6 +905,11 @@ export function ProductsListPage() {
               />
             </FormField>
           </div>
+          <Checkbox
+            label="Auto-generate scannable barcode if Primary Barcode is blank"
+            checked={autoGenerateBarcode}
+            onChange={(e) => setAutoGenerateBarcode(e.target.checked)}
+          />
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 'var(--space-2)' }}>
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>

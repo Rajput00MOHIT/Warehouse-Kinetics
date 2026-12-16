@@ -1,0 +1,11 @@
+---
+description: Universal WMS engineering standards, ECC research-first discipline, and mandatory verification gate.
+alwaysApply: true
+---
+
+# WMS Core Engineering & Verification Instincts
+
+1. **Read First, Edit Second:** Always verify exact schema fields in `packages/contracts/src/` and `backend/src/db/migrations/` before writing SQL or TypeScript.
+2. **Contracts Flow Downward:** Update `@ops/contracts` -> build `@ops/contracts` -> update `@ops/api`, `@ops/web`, and `@ops/scan-web`.
+3. **Explainable Operational UX:** Never show raw snake_case DB statuses or module codes (`WH-13 · held_missing_rate`) directly in user-facing guidance—humanize labels and show clear next steps.
+4. **Verification Gate:** Always run `npm run typecheck -w <pkg>` and `npm run build -w <pkg>` (plus `vitest` for backend changes) after the final edit.

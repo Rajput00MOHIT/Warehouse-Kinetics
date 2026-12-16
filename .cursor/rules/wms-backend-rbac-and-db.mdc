@@ -1,0 +1,13 @@
+---
+description: Backend Fastify, PostgreSQL, RBAC, and transactional safety rules for @ops/api.
+globs: backend/**/*.ts
+alwaysApply: false
+---
+
+# Backend (@ops/api) Standards
+
+1. **Transactions & Concurrency:** Wrap multi-step state transitions and inventory ledger mutations in `withTransaction(pool, async (tx) => ...)`.
+2. **RBAC & Scope:** Always call `assertWarehouseScope(principal, warehouseId)` and enforce `principal.clientIds` for `client_user` principals.
+3. **Separation of Duties:** Prevent creators/preparers from self-approving (`created_by !== principal.userId`).
+4. **Schema Validation:** Validate request bodies and query params with `@ops/contracts` Zod schemas; never return unvalidated raw DB rows without mapping.
+5. **Guidance & Notifications:** Ensure new workflow states are reflected in `backend/src/modules/guidance/guidance.evaluators.ts` and transactional emails/notifications where appropriate.

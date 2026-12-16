@@ -8,8 +8,10 @@ import {
   type ReactNode,
 } from 'react';
 import { WH02_READ_ROLES, type Client } from '@ops/contracts';
+import { listWarehouses } from '../services/wh01Client.js';
 import { listClients } from '../services/wh02Client.js';
 import { useAuth } from './AuthContext.js';
+import { useWarehouse } from './WarehouseContext.js';
 
 const STORAGE_KEY = 'wk_selected_client_id';
 
@@ -17,6 +19,7 @@ export interface ClientContextValue {
   clients: Client[];
   selectedClientId: string;
   selectedClient: Client | null;
+  allocatedWarehouseIds: string[] | null;
   loading: boolean;
   setSelectedClientId: (id: string) => void;
   refreshClients: () => Promise<void>;
@@ -26,7 +29,9 @@ const ClientContext = createContext<ClientContextValue | null>(null);
 
 export function ClientProvider({ children }: { children: ReactNode }) {
   const { status, hasAnyRole } = useAuth();
+  const { selectedWarehouseId } = useWarehouse();
   const [clients, setClients] = useState<Client[]>([]);
+  const [allocatedWarehouseIds, setAllocatedWarehouseIds] = useState<string[] | null>(null);
   const [selectedClientId, setSelectedClientIdState] = useState<string>(() => {
     try {
       return localStorage.getItem(STORAGE_KEY) ?? '';
@@ -45,7 +50,11 @@ export function ClientProvider({ children }: { children: ReactNode }) {
     }
     setLoading(true);
     try {
-      const res = await listClients({ page: 1, pageSize: 100 });
+      const res = await listClients({
+        page: 1,
+        pageSize: 100,
+        ...(selectedWarehouseId ? { warehouseId: selectedWarehouseId } : {}),
+      });
       setClients(res.items);
       setSelectedClientIdState((prev) => {
         if (!prev) return '';
@@ -65,7 +74,27 @@ export function ClientProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [status, canListClients]);
+  }, [status, canListClients, selectedWarehouseId]);
+
+  useEffect(() => {
+    if (status !== 'authenticated' || !selectedClientId) {
+      setAllocatedWarehouseIds(null);
+      return;
+    }
+    let active = true;
+    void listWarehouses({ page: 1, pageSize: 100, clientId: selectedClientId })
+      .then((res) => {
+        if (active) {
+          setAllocatedWarehouseIds((res.items ?? []).map((w) => w.id));
+        }
+      })
+      .catch(() => {
+        if (active) setAllocatedWarehouseIds(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [status, selectedClientId]);
 
   useEffect(() => {
     if (status === 'authenticated') {
@@ -96,11 +125,12 @@ export function ClientProvider({ children }: { children: ReactNode }) {
       clients,
       selectedClientId,
       selectedClient,
+      allocatedWarehouseIds,
       loading,
       setSelectedClientId,
       refreshClients,
     }),
-    [clients, selectedClientId, selectedClient, loading, setSelectedClientId, refreshClients],
+    [clients, selectedClientId, selectedClient, allocatedWarehouseIds, loading, setSelectedClientId, refreshClients],
   );
 
   return <ClientContext.Provider value={value}>{children}</ClientContext.Provider>;
@@ -108,4 +138,30 @@ export function ClientProvider({ children }: { children: ReactNode }) {
 
 export function useClientContext(): ClientContextValue | null {
   return useContext(ClientContext);
+}
+
+export function useSyncedClientFilter() {
+  const ctx = useClientContext();
+  const [clientFilter, setLocalClientFilter] = useState<string>(ctx?.selectedClientId ?? '');
+
+  useEffect(() => {
+    if (ctx) {
+      setLocalClientFilter(ctx.selectedClientId);
+    }
+  }, [ctx?.selectedClientId]);
+
+  const setClientFilter = useCallback(
+    (nextId: string) => {
+      setLocalClientFilter(nextId);
+      ctx?.setSelectedClientId(nextId);
+    },
+    [ctx],
+  );
+
+  return {
+    clientFilter,
+    setClientFilter,
+    selectedClient: ctx?.selectedClient ?? null,
+    clients: ctx?.clients ?? [],
+  };
 }

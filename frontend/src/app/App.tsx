@@ -1,3 +1,4 @@
+import { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import {
   DAMAGE_NAV_ROLES,
@@ -26,7 +27,7 @@ import {
   WH15_READ_ROLES,
   resolveDefaultLandingPath,
 } from '@ops/contracts';
-import { ToastProvider } from '@ops/ui';
+import { LoadingState, ToastProvider } from '@ops/ui';
 import { AuthProvider, useAuth } from './AuthContext.js';
 import { ClientProvider } from './ClientContext.js';
 import { WarehouseProvider } from './WarehouseContext.js';
@@ -39,59 +40,59 @@ import {
   ForgotPasswordPage,
   ResetPasswordPage,
 } from '../features/auth/PasswordRecoveryPages.js';
-import { EmployeesPage } from '../features/users/EmployeesPage.js';
-import { DashboardPage } from '../features/dashboard/DashboardPage.js';
-import { OverviewPage } from '../features/foundation/OverviewPage.js';
-import { DesignSystemPage } from '../features/design-system/DesignSystemPage.js';
-import { SystemHealthPage } from '../features/system/SystemHealthPage.js';
-import { WarehousesListPage } from '../features/warehouses/WarehousesListPage.js';
-import { WarehouseDetailPage } from '../features/warehouses/WarehouseDetailPage.js';
-import { ClientsListPage } from '../features/clients/ClientsListPage.js';
-import { ClientDetailPage } from '../features/clients/ClientDetailPage.js';
-import { ProductsListPage } from '../features/products/ProductsListPage.js';
-import { ProductDetailPage } from '../features/products/ProductDetailPage.js';
-import { GateWorkspacePage } from '../features/gate/GateWorkspacePage.js';
-import { LabourWorkspacePage } from '../features/labour/LabourWorkspacePage.js';
-import { EquipmentWorkspacePage } from '../features/equipment/EquipmentWorkspacePage.js';
-import { LabelsWorkspacePage } from '../features/labels/LabelsWorkspacePage.js';
-import { DamageWorkspacePage } from '../features/damage/DamageWorkspacePage.js';
-import { InboundListPage } from '../features/inbound/InboundListPage.js';
-import { InboundOperationsPage } from '../features/inboundOps/InboundOperationsPage.js';
-import { InboundDetailPage } from '../features/inbound/InboundDetailPage.js';
-import { ReceiptDetailPage } from '../features/inbound/ReceiptDetailPage.js';
-import { PutawayWorkspacePage } from '../features/putaway/PutawayWorkspacePage.js';
-import { PutawayTaskDetailPage } from '../features/putaway/PutawayTaskDetailPage.js';
-import { InventoryWorkspacePage } from '../features/inventory/InventoryWorkspacePage.js';
-import { CountGovernancePage } from '../features/countGovernance/CountGovernancePage.js';
-import { OrderPromisePage } from '../features/orderPromise/OrderPromisePage.js';
-import { SupplierReturnsPage } from '../features/supplierReturns/SupplierReturnsPage.js';
-import { CycleCountDetailPage } from '../features/inventory/CycleCountDetailPage.js';
-import { MovementsWorkspacePage } from '../features/movements/MovementsWorkspacePage.js';
-import { MovementTaskDetailPage } from '../features/movements/MovementTaskDetailPage.js';
-import { SlottingWorkspacePage } from '../features/slotting/SlottingWorkspacePage.js';
-import { VasWorkspacePage } from '../features/vas/VasWorkspacePage.js';
-import { ReplenishmentWorkspacePage } from '../features/replenishment/ReplenishmentWorkspacePage.js';
-import { WorkOrchestrationPage } from '../features/work/WorkOrchestrationPage.js';
-import { ConsolidationWorkspacePage } from '../features/consolidation/ConsolidationWorkspacePage.js';
-import { CrossDockWorkspacePage } from '../features/crossdock/CrossDockWorkspacePage.js';
-import { CapacityEnvironmentalPage } from '../features/capacity/CapacityEnvironmentalPage.js';
-import { SpatialRoutingPage } from '../features/routing/SpatialRoutingPage.js';
-import { OrdersWorkspacePage } from '../features/orders/OrdersWorkspacePage.js';
-import { OrderDetailPage } from '../features/orders/OrderDetailPage.js';
-import { PickingWorkspacePage } from '../features/picking/PickingWorkspacePage.js';
-import { PickTaskDetailPage } from '../features/picking/PickTaskDetailPage.js';
-import { WaveDetailPage } from '../features/picking/WaveDetailPage.js';
-import { PackingWorkspacePage } from '../features/packing/PackingWorkspacePage.js';
-import { PackTaskDetailPage } from '../features/packing/PackTaskDetailPage.js';
-import { DispatchWorkspacePage } from '../features/dispatch/DispatchWorkspacePage.js';
-import { ShipmentDetailPage } from '../features/dispatch/ShipmentDetailPage.js';
-import { ReturnsWorkspacePage } from '../features/returns/ReturnsWorkspacePage.js';
-import { RmaDetailPage } from '../features/returns/RmaDetailPage.js';
-import { BillingWorkspacePage } from '../features/billing/BillingWorkspacePage.js';
-import { StatementDetailPage } from '../features/billing/StatementDetailPage.js';
-import { ReportsWorkspacePage } from '../features/reports/ReportsWorkspacePage.js';
-import { IntegrationsWorkspacePage } from '../features/integrations/IntegrationsWorkspacePage.js';
-import { ClientPortalPage } from '../features/portal/ClientPortalPage.js';
+const EmployeesPage = lazy(() => import('../features/users/EmployeesPage.js').then((m) => ({ default: m.EmployeesPage })));
+const DashboardPage = lazy(() => import('../features/dashboard/DashboardPage.js').then((m) => ({ default: m.DashboardPage })));
+const OverviewPage = lazy(() => import('../features/foundation/OverviewPage.js').then((m) => ({ default: m.OverviewPage })));
+const DesignSystemPage = lazy(() => import('../features/design-system/DesignSystemPage.js').then((m) => ({ default: m.DesignSystemPage })));
+const SystemHealthPage = lazy(() => import('../features/system/SystemHealthPage.js').then((m) => ({ default: m.SystemHealthPage })));
+const WarehousesListPage = lazy(() => import('../features/warehouses/WarehousesListPage.js').then((m) => ({ default: m.WarehousesListPage })));
+const WarehouseDetailPage = lazy(() => import('../features/warehouses/WarehouseDetailPage.js').then((m) => ({ default: m.WarehouseDetailPage })));
+const ClientsListPage = lazy(() => import('../features/clients/ClientsListPage.js').then((m) => ({ default: m.ClientsListPage })));
+const ClientDetailPage = lazy(() => import('../features/clients/ClientDetailPage.js').then((m) => ({ default: m.ClientDetailPage })));
+const ProductsListPage = lazy(() => import('../features/products/ProductsListPage.js').then((m) => ({ default: m.ProductsListPage })));
+const ProductDetailPage = lazy(() => import('../features/products/ProductDetailPage.js').then((m) => ({ default: m.ProductDetailPage })));
+const GateWorkspacePage = lazy(() => import('../features/gate/GateWorkspacePage.js').then((m) => ({ default: m.GateWorkspacePage })));
+const LabourWorkspacePage = lazy(() => import('../features/labour/LabourWorkspacePage.js').then((m) => ({ default: m.LabourWorkspacePage })));
+const EquipmentWorkspacePage = lazy(() => import('../features/equipment/EquipmentWorkspacePage.js').then((m) => ({ default: m.EquipmentWorkspacePage })));
+const LabelsWorkspacePage = lazy(() => import('../features/labels/LabelsWorkspacePage.js').then((m) => ({ default: m.LabelsWorkspacePage })));
+const DamageWorkspacePage = lazy(() => import('../features/damage/DamageWorkspacePage.js').then((m) => ({ default: m.DamageWorkspacePage })));
+const InboundListPage = lazy(() => import('../features/inbound/InboundListPage.js').then((m) => ({ default: m.InboundListPage })));
+const InboundOperationsPage = lazy(() => import('../features/inboundOps/InboundOperationsPage.js').then((m) => ({ default: m.InboundOperationsPage })));
+const InboundDetailPage = lazy(() => import('../features/inbound/InboundDetailPage.js').then((m) => ({ default: m.InboundDetailPage })));
+const ReceiptDetailPage = lazy(() => import('../features/inbound/ReceiptDetailPage.js').then((m) => ({ default: m.ReceiptDetailPage })));
+const PutawayWorkspacePage = lazy(() => import('../features/putaway/PutawayWorkspacePage.js').then((m) => ({ default: m.PutawayWorkspacePage })));
+const PutawayTaskDetailPage = lazy(() => import('../features/putaway/PutawayTaskDetailPage.js').then((m) => ({ default: m.PutawayTaskDetailPage })));
+const InventoryWorkspacePage = lazy(() => import('../features/inventory/InventoryWorkspacePage.js').then((m) => ({ default: m.InventoryWorkspacePage })));
+const CountGovernancePage = lazy(() => import('../features/countGovernance/CountGovernancePage.js').then((m) => ({ default: m.CountGovernancePage })));
+const OrderPromisePage = lazy(() => import('../features/orderPromise/OrderPromisePage.js').then((m) => ({ default: m.OrderPromisePage })));
+const SupplierReturnsPage = lazy(() => import('../features/supplierReturns/SupplierReturnsPage.js').then((m) => ({ default: m.SupplierReturnsPage })));
+const CycleCountDetailPage = lazy(() => import('../features/inventory/CycleCountDetailPage.js').then((m) => ({ default: m.CycleCountDetailPage })));
+const MovementsWorkspacePage = lazy(() => import('../features/movements/MovementsWorkspacePage.js').then((m) => ({ default: m.MovementsWorkspacePage })));
+const MovementTaskDetailPage = lazy(() => import('../features/movements/MovementTaskDetailPage.js').then((m) => ({ default: m.MovementTaskDetailPage })));
+const SlottingWorkspacePage = lazy(() => import('../features/slotting/SlottingWorkspacePage.js').then((m) => ({ default: m.SlottingWorkspacePage })));
+const VasWorkspacePage = lazy(() => import('../features/vas/VasWorkspacePage.js').then((m) => ({ default: m.VasWorkspacePage })));
+const ReplenishmentWorkspacePage = lazy(() => import('../features/replenishment/ReplenishmentWorkspacePage.js').then((m) => ({ default: m.ReplenishmentWorkspacePage })));
+const WorkOrchestrationPage = lazy(() => import('../features/work/WorkOrchestrationPage.js').then((m) => ({ default: m.WorkOrchestrationPage })));
+const ConsolidationWorkspacePage = lazy(() => import('../features/consolidation/ConsolidationWorkspacePage.js').then((m) => ({ default: m.ConsolidationWorkspacePage })));
+const CrossDockWorkspacePage = lazy(() => import('../features/crossdock/CrossDockWorkspacePage.js').then((m) => ({ default: m.CrossDockWorkspacePage })));
+const CapacityEnvironmentalPage = lazy(() => import('../features/capacity/CapacityEnvironmentalPage.js').then((m) => ({ default: m.CapacityEnvironmentalPage })));
+const SpatialRoutingPage = lazy(() => import('../features/routing/SpatialRoutingPage.js').then((m) => ({ default: m.SpatialRoutingPage })));
+const OrdersWorkspacePage = lazy(() => import('../features/orders/OrdersWorkspacePage.js').then((m) => ({ default: m.OrdersWorkspacePage })));
+const OrderDetailPage = lazy(() => import('../features/orders/OrderDetailPage.js').then((m) => ({ default: m.OrderDetailPage })));
+const PickingWorkspacePage = lazy(() => import('../features/picking/PickingWorkspacePage.js').then((m) => ({ default: m.PickingWorkspacePage })));
+const PickTaskDetailPage = lazy(() => import('../features/picking/PickTaskDetailPage.js').then((m) => ({ default: m.PickTaskDetailPage })));
+const WaveDetailPage = lazy(() => import('../features/picking/WaveDetailPage.js').then((m) => ({ default: m.WaveDetailPage })));
+const PackingWorkspacePage = lazy(() => import('../features/packing/PackingWorkspacePage.js').then((m) => ({ default: m.PackingWorkspacePage })));
+const PackTaskDetailPage = lazy(() => import('../features/packing/PackTaskDetailPage.js').then((m) => ({ default: m.PackTaskDetailPage })));
+const DispatchWorkspacePage = lazy(() => import('../features/dispatch/DispatchWorkspacePage.js').then((m) => ({ default: m.DispatchWorkspacePage })));
+const ShipmentDetailPage = lazy(() => import('../features/dispatch/ShipmentDetailPage.js').then((m) => ({ default: m.ShipmentDetailPage })));
+const ReturnsWorkspacePage = lazy(() => import('../features/returns/ReturnsWorkspacePage.js').then((m) => ({ default: m.ReturnsWorkspacePage })));
+const RmaDetailPage = lazy(() => import('../features/returns/RmaDetailPage.js').then((m) => ({ default: m.RmaDetailPage })));
+const BillingWorkspacePage = lazy(() => import('../features/billing/BillingWorkspacePage.js').then((m) => ({ default: m.BillingWorkspacePage })));
+const StatementDetailPage = lazy(() => import('../features/billing/StatementDetailPage.js').then((m) => ({ default: m.StatementDetailPage })));
+const ReportsWorkspacePage = lazy(() => import('../features/reports/ReportsWorkspacePage.js').then((m) => ({ default: m.ReportsWorkspacePage })));
+const IntegrationsWorkspacePage = lazy(() => import('../features/integrations/IntegrationsWorkspacePage.js').then((m) => ({ default: m.IntegrationsWorkspacePage })));
+const ClientPortalPage = lazy(() => import('../features/portal/ClientPortalPage.js').then((m) => ({ default: m.ClientPortalPage })));
 
 const WH14_ROUTE_ROLES = [...new Set([...WH14_OP_READ_ROLES, ...WH14_FIN_READ_ROLES])];
 
@@ -108,6 +109,7 @@ export function App() {
           <WarehouseProvider>
             <ClientProvider>
               <BrowserRouter>
+            <Suspense fallback={<LoadingState message="Loading workspace..." />}>
             <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -560,6 +562,7 @@ export function App() {
 
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
+            </Suspense>
             </BrowserRouter>
             </ClientProvider>
           </WarehouseProvider>

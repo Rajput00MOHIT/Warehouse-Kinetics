@@ -231,11 +231,18 @@ export function OperationalGuidancePanel({
                 value={selectedWarehouseId}
                 onChange={(e) => setSelectedWarehouseId(e.target.value)}
               >
-                {warehouses.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.code} — {w.name}
-                  </option>
-                ))}
+                {warehouses
+                  .filter(
+                    (w) =>
+                      !clientCtx?.allocatedWarehouseIds ||
+                      clientCtx.allocatedWarehouseIds.includes(w.id) ||
+                      w.id === selectedWarehouseId,
+                  )
+                  .map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.code} — {w.name}
+                    </option>
+                  ))}
               </select>
             ) : null}
             {clientCtx && clientCtx.clients.length > 0 ? (

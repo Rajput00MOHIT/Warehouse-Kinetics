@@ -318,7 +318,7 @@
   height: 16px;
   padding: 0 4px;
   border-radius: 999px;
-  background: #2563eb;
+  background: #1677FF;
   color: #ffffff;
   font-size: 10px;
   font-weight: 700;
@@ -409,14 +409,14 @@
 }
 
 .wk-scan-guidance-tab--active {
-  background: #0f172a;
-  border-color: #0f172a;
+  background: #1677FF;
+  border-color: #1677FF;
   color: #ffffff;
 }
 
 .wk-scan-guidance-hero {
-  border: 1px solid #e2e8f0;
-  border-left: 4px solid #2563eb;
+  border: 1px solid #F0F0F0;
+  border-left: 4px solid #1677FF;
   border-radius: 12px;
   padding: 12px;
   display: flex;
@@ -426,7 +426,7 @@
 }
 
 .wk-scan-guidance-hero--danger {
-  border-left-color: #dc2626;
+  border-left-color: #FF4D4F;
 }
 
 .wk-scan-guidance-steps {

@@ -36,6 +36,7 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedClientFilter } from '../../app/ClientContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ClientLookup, WarehouseLookup } from '../../components/EntityLookups.js';
 import { ApiClientError } from '../../services/apiClient.js';
@@ -128,7 +129,7 @@ export function BillingWorkspacePage() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('runs');
 
   const [warehouseFilter, setWarehouseFilter] = useState('');
-  const [clientFilter, setClientFilter] = useState('');
+  const { clientFilter, setClientFilter } = useSyncedClientFilter();
 
   // Billing Runs
   const [runs, setRuns] = useState<BillingRun[]>([]);
@@ -536,6 +537,15 @@ export function BillingWorkspacePage() {
                 Finalize
               </Button>
             ) : null}
+            {r.status === 'finalized' || r.status === 'approved' ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setActiveTab('statements')}
+              >
+                View Statements
+              </Button>
+            ) : null}
             {canPrepare && ['draft', 'pending_review', 'failed'].includes(r.status) ? (
               <Button
                 size="sm"
@@ -821,51 +831,39 @@ export function BillingWorkspacePage() {
         </div>
       }
     >
-      <div className="space-y-4">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <FormField id="bill-wh-filter" label="Warehouse">
-            <WarehouseLookup
-              id="bill-wh-filter"
-              value={warehouseFilter}
-              emptyOptionLabel="All Warehouses"
-              onChange={(val) => {
-                setWarehouseFilter(val);
-                setRunPage(1);
-                setStmtPage(1);
-                setEvtPage(1);
-                setAdjPage(1);
-              }}
-            />
-          </FormField>
-          <FormField id="bill-cl-filter" label="Client">
-            <ClientLookup
-              id="bill-cl-filter"
-              value={clientFilter}
-              emptyOptionLabel="All Clients"
-              onChange={(val) => {
-                setClientFilter(val);
-                setRunPage(1);
-                setStmtPage(1);
-                setEvtPage(1);
-              }}
-            />
-          </FormField>
-        </div>
-
-        <Tabs
-          activeId={activeTab}
-          onChange={(id) => setActiveTab(id as WorkspaceTab)}
-          items={[
-            { id: 'runs', label: `Billing Runs (${runTotalItems})` },
-            { id: 'statements', label: `Statements (${stmtTotalItems})` },
-            { id: 'events', label: `Billable Events & Holds (${evtTotalItems})` },
-            { id: 'adjustments', label: `Adjustments (${adjTotalItems})` },
-          ]}
-        />
-
-        {activeTab === 'runs' ? (
-          <div className="space-y-4">
-            <div className="w-60">
+      <div className="wk-stack-md">
+        <div className="wk-filter-card">
+          <div className="ops-filter-bar">
+            <FormField id="bill-wh-filter" label="Warehouse">
+              <WarehouseLookup
+                id="bill-wh-filter"
+                value={warehouseFilter}
+                clientId={clientFilter || undefined}
+                emptyOptionLabel="All Warehouses"
+                onChange={(val) => {
+                  setWarehouseFilter(val);
+                  setRunPage(1);
+                  setStmtPage(1);
+                  setEvtPage(1);
+                  setAdjPage(1);
+                }}
+              />
+            </FormField>
+            <FormField id="bill-cl-filter" label="Client">
+              <ClientLookup
+                id="bill-cl-filter"
+                value={clientFilter}
+                warehouseId={warehouseFilter || undefined}
+                emptyOptionLabel="All Clients"
+                onChange={(val) => {
+                  setClientFilter(val);
+                  setRunPage(1);
+                  setStmtPage(1);
+                  setEvtPage(1);
+                }}
+              />
+            </FormField>
+            {activeTab === 'runs' ? (
               <FormField id="run-status-filter" label="Run Status">
                 <Select
                   id="run-status-filter"
@@ -886,7 +884,106 @@ export function BillingWorkspacePage() {
                   ]}
                 />
               </FormField>
-            </div>
+            ) : null}
+            {activeTab === 'statements' ? (
+              <FormField id="stmt-status-filter" label="Statement Status">
+                <Select
+                  id="stmt-status-filter"
+                  value={stmtStatusFilter}
+                  onChange={(e) => {
+                    setStmtStatusFilter(e.target.value);
+                    setStmtPage(1);
+                  }}
+                  options={[
+                    { value: '', label: 'All statuses' },
+                    { value: 'draft', label: 'Draft' },
+                    { value: 'approved', label: 'Approved' },
+                    { value: 'finalized', label: 'Finalized' },
+                  ]}
+                />
+              </FormField>
+            ) : null}
+            {activeTab === 'events' ? (
+              <>
+                <FormField id="evt-status-filter" label="Event Status">
+                  <Select
+                    id="evt-status-filter"
+                    value={evtStatusFilter}
+                    onChange={(e) => {
+                      setEvtStatusFilter(e.target.value);
+                      setEvtPage(1);
+                    }}
+                    options={[
+                      { value: '', label: 'All statuses' },
+                      { value: 'held_missing_rate', label: 'Held — Missing Rate' },
+                      { value: 'held_exception', label: 'Held — Exception' },
+                      { value: 'rated', label: 'Rated' },
+                      { value: 'included_in_run', label: 'Included in Run' },
+                      { value: 'finalized', label: 'Finalized' },
+                      { value: 'excluded', label: 'Excluded' },
+                    ]}
+                  />
+                </FormField>
+                <FormField id="evt-act-filter" label="Canonical Activity">
+                  <Select
+                    id="evt-act-filter"
+                    value={evtActivityFilter}
+                    onChange={(e) => {
+                      setEvtActivityFilter(e.target.value);
+                      setEvtPage(1);
+                    }}
+                    options={[
+                      { value: '', label: 'All activities' },
+                      { value: 'inbound_receiving', label: 'inbound_receiving' },
+                      { value: 'putaway', label: 'putaway' },
+                      { value: 'storage_daily_bin', label: 'storage_daily_bin' },
+                      { value: 'storage_daily_unit', label: 'storage_daily_unit' },
+                      { value: 'picking', label: 'picking' },
+                      { value: 'packing_carton', label: 'packing_carton' },
+                      { value: 'dispatch_order', label: 'dispatch_order' },
+                      { value: 'return_intake', label: 'return_intake' },
+                      { value: 'return_disposition', label: 'return_disposition' },
+                      { value: 'vas_manual', label: 'vas_manual' },
+                    ]}
+                  />
+                </FormField>
+              </>
+            ) : null}
+            {activeTab === 'adjustments' ? (
+              <FormField id="adj-status-filter" label="Adjustment Status">
+                <Select
+                  id="adj-status-filter"
+                  value={adjStatusFilter}
+                  onChange={(e) => {
+                    setAdjStatusFilter(e.target.value);
+                    setAdjPage(1);
+                  }}
+                  options={[
+                    { value: '', label: 'All statuses' },
+                    { value: 'pending_approval', label: 'Pending Approval' },
+                    { value: 'approved', label: 'Approved' },
+                    { value: 'rejected', label: 'Rejected' },
+                    { value: 'cancelled', label: 'Cancelled' },
+                  ]}
+                />
+              </FormField>
+            ) : null}
+          </div>
+        </div>
+
+        <Tabs
+          activeId={activeTab}
+          onChange={(id) => setActiveTab(id as WorkspaceTab)}
+          items={[
+            { id: 'runs', label: `Billing Runs (${runTotalItems})` },
+            { id: 'statements', label: `Statements (${stmtTotalItems})` },
+            { id: 'events', label: `Billable Events & Holds (${evtTotalItems})` },
+            { id: 'adjustments', label: `Adjustments (${adjTotalItems})` },
+          ]}
+        />
+
+        {activeTab === 'runs' ? (
+          <div className="wk-stack-md">
             {runLoading ? (
               <LoadingState message="Loading billing runs..." />
             ) : runForbidden ? (
@@ -921,25 +1018,7 @@ export function BillingWorkspacePage() {
         ) : null}
 
         {activeTab === 'statements' ? (
-          <div className="space-y-4">
-            <div className="w-60">
-              <FormField id="stmt-status-filter" label="Statement Status">
-                <Select
-                  id="stmt-status-filter"
-                  value={stmtStatusFilter}
-                  onChange={(e) => {
-                    setStmtStatusFilter(e.target.value);
-                    setStmtPage(1);
-                  }}
-                  options={[
-                    { value: '', label: 'All statuses' },
-                    { value: 'draft', label: 'Draft' },
-                    { value: 'approved', label: 'Approved' },
-                    { value: 'finalized', label: 'Finalized' },
-                  ]}
-                />
-              </FormField>
-            </div>
+          <div className="wk-stack-md">
             {stmtLoading ? (
               <LoadingState message="Loading billing statements..." />
             ) : stmtError ? (
@@ -969,51 +1048,7 @@ export function BillingWorkspacePage() {
         ) : null}
 
         {activeTab === 'events' ? (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <FormField id="evt-status-filter" label="Event Status">
-                <Select
-                  id="evt-status-filter"
-                  value={evtStatusFilter}
-                  onChange={(e) => {
-                    setEvtStatusFilter(e.target.value);
-                    setEvtPage(1);
-                  }}
-                  options={[
-                    { value: '', label: 'All statuses' },
-                    { value: 'held_missing_rate', label: 'Held — Missing Rate' },
-                    { value: 'held_exception', label: 'Held — Exception' },
-                    { value: 'rated', label: 'Rated' },
-                    { value: 'included_in_run', label: 'Included in Run' },
-                    { value: 'finalized', label: 'Finalized' },
-                    { value: 'excluded', label: 'Excluded' },
-                  ]}
-                />
-              </FormField>
-              <FormField id="evt-act-filter" label="Canonical Activity">
-                <Select
-                  id="evt-act-filter"
-                  value={evtActivityFilter}
-                  onChange={(e) => {
-                    setEvtActivityFilter(e.target.value);
-                    setEvtPage(1);
-                  }}
-                  options={[
-                    { value: '', label: 'All activities' },
-                    { value: 'inbound_receiving', label: 'inbound_receiving' },
-                    { value: 'putaway', label: 'putaway' },
-                    { value: 'storage_daily_bin', label: 'storage_daily_bin' },
-                    { value: 'storage_daily_unit', label: 'storage_daily_unit' },
-                    { value: 'picking', label: 'picking' },
-                    { value: 'packing_carton', label: 'packing_carton' },
-                    { value: 'dispatch_order', label: 'dispatch_order' },
-                    { value: 'return_intake', label: 'return_intake' },
-                    { value: 'return_disposition', label: 'return_disposition' },
-                    { value: 'vas_manual', label: 'vas_manual' },
-                  ]}
-                />
-              </FormField>
-            </div>
+          <div className="wk-stack-md">
             {evtLoading ? (
               <LoadingState message="Loading billable events..." />
             ) : evtError ? (
@@ -1043,26 +1078,7 @@ export function BillingWorkspacePage() {
         ) : null}
 
         {activeTab === 'adjustments' ? (
-          <div className="space-y-4">
-            <div className="w-60">
-              <FormField id="adj-status-filter" label="Adjustment Status">
-                <Select
-                  id="adj-status-filter"
-                  value={adjStatusFilter}
-                  onChange={(e) => {
-                    setAdjStatusFilter(e.target.value);
-                    setAdjPage(1);
-                  }}
-                  options={[
-                    { value: '', label: 'All statuses' },
-                    { value: 'pending_approval', label: 'Pending Approval' },
-                    { value: 'approved', label: 'Approved' },
-                    { value: 'rejected', label: 'Rejected' },
-                    { value: 'cancelled', label: 'Cancelled' },
-                  ]}
-                />
-              </FormField>
-            </div>
+          <div className="wk-stack-md">
             {adjLoading ? (
               <LoadingState message="Loading adjustments..." />
             ) : adjError ? (

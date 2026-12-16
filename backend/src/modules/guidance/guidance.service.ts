@@ -24,6 +24,7 @@ import {
 function scoreGuidanceItem(
   item: OperationalGuidanceItem,
   principal: RequestPrincipal,
+  query?: GuidanceQuery,
 ): number {
   const isViewer = principal.roles.every((r) => r === 'viewer');
   const isFinanceOnly =
@@ -105,6 +106,14 @@ function scoreGuidanceItem(
   // Cross-module blast-radius / impact boost
   if (item.impactScore && item.impactScore > 0) {
     score += Math.min(300, Math.round(item.impactScore * 3));
+  }
+
+  // Exact context match boost when a specific warehouse or client is selected
+  if (query?.warehouseId && item.warehouseId === query.warehouseId) {
+    score += 350;
+  }
+  if (query?.clientId && item.clientId === query.clientId) {
+    score += 350;
   }
 
   return score;
@@ -444,7 +453,7 @@ export class GuidanceService {
     }
 
     const allItems = Array.from(byId.values()).sort(
-      (a, b) => scoreGuidanceItem(b, principal) - scoreGuidanceItem(a, principal),
+      (a, b) => scoreGuidanceItem(b, principal, query) - scoreGuidanceItem(a, principal, query),
     );
 
     const primaryAction = allItems[0] ?? null;

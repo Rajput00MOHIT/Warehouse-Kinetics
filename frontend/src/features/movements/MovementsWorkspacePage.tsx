@@ -714,6 +714,7 @@ export function MovementsWorkspacePage() {
           <FormField id="task-wh" label="Warehouse" required>
             <WarehouseLookup
               id="task-wh"
+              clientId={taskClientId || undefined}
               value={taskWhId}
               onChange={(val) => {
                 setTaskWhId(val);
@@ -726,6 +727,7 @@ export function MovementsWorkspacePage() {
           <FormField id="task-cl" label="Client" required>
             <ClientLookup
               id="task-cl"
+              warehouseId={taskWhId || undefined}
               value={taskClientId}
               onChange={(val) => {
                 setTaskClientId(val);
@@ -802,6 +804,7 @@ export function MovementsWorkspacePage() {
               <FormField id="rule-wh" label="Warehouse" required>
                 <WarehouseLookup
                   id="rule-wh"
+                  clientId={ruleClientId || undefined}
                   value={ruleWhId}
                   onChange={(val) => {
                     setRuleWhId(val);
@@ -813,6 +816,7 @@ export function MovementsWorkspacePage() {
               <FormField id="rule-cl" label="Client" required>
                 <ClientLookup
                   id="rule-cl"
+                  warehouseId={ruleWhId || undefined}
                   value={ruleClientId}
                   onChange={(val) => {
                     setRuleClientId(val);
@@ -870,6 +874,7 @@ export function MovementsWorkspacePage() {
           <FormField id="ah-wh" label="Warehouse" required>
             <WarehouseLookup
               id="ah-wh"
+              clientId={adHocClientId || undefined}
               value={adHocWhId}
               onChange={(val) => {
                 setAdHocWhId(val);
@@ -882,6 +887,7 @@ export function MovementsWorkspacePage() {
           <FormField id="ah-cl" label="Client" required>
             <ClientLookup
               id="ah-cl"
+              warehouseId={adHocWhId || undefined}
               value={adHocClientId}
               onChange={(val) => {
                 setAdHocClientId(val);

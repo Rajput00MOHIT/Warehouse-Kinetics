@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Camera, ScanBarcode, X } from 'lucide-react';
 import { Alert, Button } from '@ops/ui';
+import { triggerScanFeedback } from '../utils/scanFeedback.js';
 import { CameraScanner } from './CameraScanner.js';
 
 export interface ScanFeedback {
@@ -41,6 +42,12 @@ export function ScanInputBar({
       inputRef.current?.focus();
     }
   }, [autoFocus, busy, cameraOpen]);
+
+  useEffect(() => {
+    if (feedback) {
+      triggerScanFeedback(feedback.tone);
+    }
+  }, [feedback]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();

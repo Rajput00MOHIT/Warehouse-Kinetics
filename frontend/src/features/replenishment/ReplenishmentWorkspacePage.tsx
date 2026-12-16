@@ -37,6 +37,7 @@ import {
 } from '../../components/EntityLookups.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
+import { listInventoryBalances } from '../../services/wh06Client.js';
 import {
   assignReplenishmentRecommendation,
   cancelReplenishmentRecommendation,
@@ -253,6 +254,44 @@ export function ReplenishmentWorkspacePage() {
     setExecQtyInput(String(rec.remainingQtyBase));
     setExecSourceInput(rec.suggestedSourceLocationId ?? '');
     setExecNotes('');
+    if (!rec.suggestedSourceLocationId) {
+      void listInventoryBalances({
+        warehouseId: rec.warehouseId,
+        clientId: rec.clientId,
+        productId: rec.productId,
+        page: 1,
+        pageSize: 10,
+      })
+        .then((res) => {
+          const best = (res.items ?? []).find(
+            (b) => b.locationId !== rec.destinationLocationId && Number(b.availableQtyBase) > 0,
+          );
+          if (best) {
+            setExecSourceInput((prev) => prev || best.locationId);
+          }
+        })
+        .catch(() => undefined);
+    }
+  };
+
+  const handleAutoPlanAllSuggested = async () => {
+    const suggested = recommendations.filter((r) => r.status === 'suggested');
+    if (suggested.length === 0) return;
+    let planned = 0;
+    for (const rec of suggested) {
+      try {
+        await planReplenishmentRecommendation(rec.id);
+        planned += 1;
+      } catch {
+        // skip item if validation prevents planning
+      }
+    }
+    pushToast({
+      tone: 'success',
+      title: `Planned ${planned} replenishment task(s)`,
+      description: 'Ready for operator assignment and execution.',
+    });
+    await loadWorkspaceData();
   };
 
   const handleExecute = async () => {
@@ -566,7 +605,14 @@ export function ReplenishmentWorkspacePage() {
         )}
 
         {!loading && !error && activeTab === 'execution' && (
-          <div>
+          <div className="wk-stack-md">
+            {canManage && recommendations.some((r) => r.status === 'suggested') ? (
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <Button size="sm" variant="secondary" onClick={() => void handleAutoPlanAllSuggested()}>
+                  Auto-Plan All Suggested ({recommendations.filter((r) => r.status === 'suggested').length})
+                </Button>
+              </div>
+            ) : null}
             {activeRecs.length === 0 ? (
               <EmptyState
                 title="No active replenishment tasks"
@@ -601,6 +647,7 @@ export function ReplenishmentWorkspacePage() {
           <FormField id="pol-client-id" label="Client">
             <ClientLookup
               id="pol-client-id"
+              warehouseId={selectedWarehouseId || undefined}
               value={policyClientId}
               onChange={(val) => {
                 setPolicyClientId(val);

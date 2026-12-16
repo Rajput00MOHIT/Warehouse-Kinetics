@@ -32,6 +32,7 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useClientContext } from '../../app/ClientContext.js';
 import { useSyncedWarehouseFilter } from '../../app/WarehouseContext.js';
 import { OrderLookup, ShipmentLookup } from '../../components/EntityLookups.js';
 import { AppShell } from '../../layouts/AppShell.js';
@@ -126,9 +127,17 @@ export function ReturnsWorkspacePage() {
   const [excLoading, setExcLoading] = useState(false);
   const [excError, setExcError] = useState<string | null>(null);
 
+  const clientCtx = useClientContext();
+  const globalClientId = clientCtx?.selectedClientId ?? '';
   const [createOpen, setCreateOpen] = useState(false);
   const [createWarehouseId, setCreateWarehouseId] = useState('');
-  const [createClientId, setCreateClientId] = useState('');
+  const [createClientId, setCreateClientId] = useState(globalClientId);
+
+  useEffect(() => {
+    if (globalClientId) {
+      setCreateClientId((prev) => prev || globalClientId);
+    }
+  }, [globalClientId]);
   const [createReturnType, setCreateReturnType] = useState<RmaReturnType>('customer_return');
   const [createIsUnplanned, setCreateIsUnplanned] = useState(false);
   const [createOrderId, setCreateOrderId] = useState('');
@@ -152,10 +161,20 @@ export function ReturnsWorkspacePage() {
   const [resolveError, setResolveError] = useState<string | null>(null);
 
   useEffect(() => {
-    void listClients({ page: 1, pageSize: 100 })
-      .then((res) => setClients(res.items ?? []))
+    void listClients({
+      page: 1,
+      pageSize: 100,
+      ...(createWarehouseId ? { warehouseId: createWarehouseId } : {}),
+    })
+      .then((res) => {
+        const list = res.items ?? [];
+        setClients(list);
+        if (createClientId && !list.some((c) => c.id === createClientId)) {
+          setCreateClientId('');
+        }
+      })
       .catch(() => setClients([]));
-  }, []);
+  }, [createWarehouseId]);
 
   useEffect(() => {
     if (!createClientId) {

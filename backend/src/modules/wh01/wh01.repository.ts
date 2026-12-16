@@ -301,6 +301,15 @@ export class Wh01Repository {
       params.push(query.warehouseType);
       conditions.push(`w.warehouse_type = $${params.length}`);
     }
+    if (query.clientId) {
+      params.push(query.clientId);
+      conditions.push(
+        `EXISTS (
+          SELECT 1 FROM client_warehouse_allocations cwa
+          WHERE cwa.warehouse_id = w.id AND cwa.client_id = $${params.length} AND cwa.is_active = true
+        )`,
+      );
+    }
     if (query.search) {
       params.push(`%${query.search}%`);
       conditions.push(`(w.code ILIKE $${params.length} OR w.name ILIKE $${params.length})`);

@@ -40,6 +40,7 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedClientFilter } from '../../app/ClientContext.js';
 import { useSyncedWarehouseFilter } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ClientLookup, WarehouseLookup } from '../../components/EntityLookups.js';
@@ -102,7 +103,7 @@ export function InventoryWorkspacePage() {
   const [operators, setOperators] = useState<PutawayOperator[]>([]);
 
   // Shared Filters
-  const [clientFilter, setClientFilter] = useState('');
+  const { clientFilter, setClientFilter } = useSyncedClientFilter();
   const [stockStateFilter, setStockStateFilter] = useState('');
   const [batchFilter, setBatchFilter] = useState('');
   const [serialFilter, setSerialFilter] = useState('');
@@ -173,7 +174,10 @@ export function InventoryWorkspacePage() {
   const loadReferenceData = useCallback(async () => {
     try {
       const [clRes, prodRes] = await Promise.allSettled([
-        listClients({ pageSize: 100 }),
+        listClients({
+          pageSize: 100,
+          ...(warehouseFilter ? { warehouseId: warehouseFilter } : {}),
+        }),
         listProducts({ pageSize: 100 }),
       ]);
       if (clRes.status === 'fulfilled') {
@@ -191,7 +195,7 @@ export function InventoryWorkspacePage() {
     } catch {
       // Non-fatal
     }
-  }, []);
+  }, [warehouseFilter]);
 
   useEffect(() => {
     const defaultWh = warehouseFilter || warehouses[0]?.id || '';

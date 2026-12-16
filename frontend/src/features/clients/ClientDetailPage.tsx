@@ -227,6 +227,47 @@ export function ClientDetailPage() {
     }
   };
 
+const STANDARD_3PL_RATE_RULES: Array<{
+  chargeCategory: ChargeCategory;
+  activityType: string;
+  billingUnit: RateBillingUnit;
+  rateAmount: number;
+}> = [
+  { chargeCategory: 'handling', activityType: 'inbound_receiving', billingUnit: 'unit', rateAmount: 5 },
+  { chargeCategory: 'handling', activityType: 'putaway', billingUnit: 'unit', rateAmount: 4 },
+  { chargeCategory: 'storage', activityType: 'storage_daily_bin', billingUnit: 'bin_day', rateAmount: 25 },
+  { chargeCategory: 'storage', activityType: 'storage_daily_unit', billingUnit: 'unit', rateAmount: 1 },
+  { chargeCategory: 'handling', activityType: 'picking', billingUnit: 'unit', rateAmount: 6 },
+  { chargeCategory: 'packaging', activityType: 'packing_carton', billingUnit: 'carton', rateAmount: 15 },
+  { chargeCategory: 'handling', activityType: 'dispatch_order', billingUnit: 'order', rateAmount: 35 },
+  { chargeCategory: 'special', activityType: 'return_intake', billingUnit: 'unit', rateAmount: 10 },
+  { chargeCategory: 'special', activityType: 'vas_manual', billingUnit: 'unit', rateAmount: 20 },
+];
+
+  const handleApplyStandardRateCard = async (contract: ClientContract) => {
+    const existing = new Set((contract.rules ?? []).map((r) => r.activityType));
+    const missing = STANDARD_3PL_RATE_RULES.filter((r) => !existing.has(r.activityType));
+    if (missing.length === 0) {
+      pushToast({ title: 'All standard rate rules already exist', tone: 'info' });
+      return;
+    }
+    let added = 0;
+    for (const rule of missing) {
+      try {
+        await addContractRateRule(clientId, contract.id, rule);
+        added += 1;
+      } catch {
+        // skip conflicting rule
+      }
+    }
+    pushToast({
+      title: 'Standard 3PL rate card applied',
+      description: `Added ${added} rate rule(s) to ${contract.contractNumber}.`,
+      tone: 'success',
+    });
+    await loadAll();
+  };
+
   const handleAddRule = async (e: FormEvent) => {
     e.preventDefault();
     if (!ruleContractId) return;
@@ -342,6 +383,12 @@ export function ClientDetailPage() {
                     label: 'Add Rate Rule',
                     disabled: !canWrite || r.status !== 'draft',
                     onSelect: () => setRuleContractId(r.id),
+                  },
+                  {
+                    id: 'apply-std-rates',
+                    label: 'Apply Standard 3PL Rate Card',
+                    disabled: !canWrite || r.status !== 'draft',
+                    onSelect: () => void handleApplyStandardRateCard(r),
                   },
                   {
                     id: 'submit',

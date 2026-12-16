@@ -767,23 +767,14 @@ export function DamageWorkspacePage() {
       }
     >
       {/* 1. Summary KPI Metric Cards */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-          gap: '12px',
-          marginBottom: '20px',
-        }}
-      >
+      <div className="wk-kpi-grid">
         <Card>
           <CardBody>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)', fontWeight: 600 }}>
-                TOTAL INCIDENTS
-              </span>
-              <AlertTriangle size={16} style={{ color: 'var(--color-primary-500)' }} />
+            <div className="wk-kpi-head">
+              <span>TOTAL INCIDENTS</span>
+              <AlertTriangle size={16} color="var(--color-primary)" />
             </div>
-            <div style={{ fontSize: '24px', fontWeight: 700, marginTop: '8px' }}>
+            <div className="wk-kpi-value">
               {summary?.totalIncidents ?? 0}
             </div>
           </CardBody>
@@ -791,13 +782,11 @@ export function DamageWorkspacePage() {
 
         <Card>
           <CardBody>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)', fontWeight: 600 }}>
-                PENDING INSPECTION
-              </span>
-              <Clock size={16} style={{ color: 'var(--color-warning-500)' }} />
+            <div className="wk-kpi-head">
+              <span>PENDING INSPECTION</span>
+              <Clock size={16} color="var(--color-warning)" />
             </div>
-            <div style={{ fontSize: '24px', fontWeight: 700, marginTop: '8px', color: 'var(--color-warning-600)' }}>
+            <div className="wk-kpi-value wk-kpi-value--warning">
               {summary?.pendingInspection ?? 0}
             </div>
           </CardBody>
@@ -805,13 +794,11 @@ export function DamageWorkspacePage() {
 
         <Card>
           <CardBody>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)', fontWeight: 600 }}>
-                PENDING APPROVAL
-              </span>
-              <ShieldAlert size={16} style={{ color: 'var(--color-danger-500)' }} />
+            <div className="wk-kpi-head">
+              <span>PENDING APPROVAL</span>
+              <ShieldAlert size={16} color="var(--color-danger)" />
             </div>
-            <div style={{ fontSize: '24px', fontWeight: 700, marginTop: '8px', color: 'var(--color-danger-600)' }}>
+            <div className="wk-kpi-value wk-kpi-value--danger">
               {summary?.pendingApproval ?? 0}
             </div>
           </CardBody>
@@ -819,13 +806,11 @@ export function DamageWorkspacePage() {
 
         <Card>
           <CardBody>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)', fontWeight: 600 }}>
-                APPROVED READY
-              </span>
-              <CheckCircle2 size={16} style={{ color: 'var(--color-success-500)' }} />
+            <div className="wk-kpi-head">
+              <span>APPROVED READY</span>
+              <CheckCircle2 size={16} color="var(--color-success)" />
             </div>
-            <div style={{ fontSize: '24px', fontWeight: 700, marginTop: '8px', color: 'var(--color-success-600)' }}>
+            <div className="wk-kpi-value wk-kpi-value--success">
               {summary?.approvedReady ?? 0}
             </div>
           </CardBody>
@@ -833,26 +818,22 @@ export function DamageWorkspacePage() {
 
         <Card>
           <CardBody>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)', fontWeight: 600 }}>
-                QUARANTINED STOCK
-              </span>
-              <Layers size={16} style={{ color: 'var(--color-info-500)' }} />
+            <div className="wk-kpi-head">
+              <span>QUARANTINED STOCK</span>
+              <Layers size={16} color="var(--color-info)" />
             </div>
-            <div style={{ fontSize: '24px', fontWeight: 700, marginTop: '8px' }}>
+            <div className="wk-kpi-value">
               {summary?.totalQuarantinedQty ?? 0}
-              <span style={{ fontSize: 'var(--text-xs)', fontWeight: 400, marginLeft: '4px' }}>units</span>
+              <span className="wk-kpi-sub" style={{ marginLeft: 4 }}>units</span>
             </div>
           </CardBody>
         </Card>
 
         <Card>
           <CardBody>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)', fontWeight: 600 }}>
-                ESTIMATED LOSS
-              </span>
-              <span style={{ fontWeight: 600, color: 'var(--color-text-secondary)' }}>$</span>
+            <div className="wk-kpi-head">
+              <span>ESTIMATED LOSS</span>
+              <span>$</span>
             </div>
             <div style={{ fontSize: '24px', fontWeight: 700, marginTop: '8px' }}>
               ${summary?.totalEstimatedLoss?.toLocaleString() ?? 0}
@@ -1424,8 +1405,9 @@ export function DamageWorkspacePage() {
           <FormField id="dmg-rep-cl" label="Client *" required>
             <ClientLookup
               id="dmg-rep-cl-lookup"
+              warehouseId={reportForm.warehouseId || undefined}
               value={reportForm.clientId}
-              onChange={(val) => setReportForm((p) => ({ ...p, clientId: val }))}
+              onChange={(val) => setReportForm((p) => ({ ...p, clientId: val, productId: '' }))}
               required
             />
           </FormField>

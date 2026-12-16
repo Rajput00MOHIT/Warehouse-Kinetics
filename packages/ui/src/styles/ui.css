@@ -41,13 +41,14 @@ samp {
   gap: var(--space-2);
   font-family: var(--font-sans);
   font-weight: 500;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   border: 1px solid transparent;
   cursor: pointer;
   transition:
-    background-color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard),
-    color var(--duration-fast) var(--ease-standard);
+    background-color var(--duration-normal) var(--ease-standard),
+    border-color var(--duration-normal) var(--ease-standard),
+    color var(--duration-normal) var(--ease-standard),
+    box-shadow var(--duration-normal) var(--ease-standard);
   white-space: nowrap;
 }
 
@@ -89,6 +90,7 @@ samp {
 .ops-btn--primary {
   background-color: var(--color-primary);
   color: var(--color-text-inverse);
+  box-shadow: 0 2px 0 0 rgba(5, 145, 255, 0.1);
 }
 
 .ops-btn--primary:hover:not(:disabled) {
@@ -99,10 +101,13 @@ samp {
   background-color: var(--color-surface);
   border-color: var(--color-border-strong);
   color: var(--color-text-primary);
+  box-shadow: 0 2px 0 0 rgba(0, 0, 0, 0.02);
 }
 
 .ops-btn--secondary:hover:not(:disabled) {
-  background-color: var(--color-surface-hover);
+  background-color: var(--color-surface);
+  border-color: var(--color-primary-hover);
+  color: var(--color-primary-hover);
 }
 
 .ops-btn--ghost {

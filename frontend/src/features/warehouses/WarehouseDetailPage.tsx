@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useParams } from 'react-router-dom';
-import { Layers, MoreHorizontal, Pencil, Plus } from 'lucide-react';
+import { Layers, MoreHorizontal, Pencil, Plus, Sparkles } from 'lucide-react';
 import {
   WH01_STATUS_ROLES,
   WH01_WRITE_ROLES,
@@ -23,6 +23,7 @@ import {
 import {
   Alert,
   Button,
+  Checkbox,
   ConfirmationDialog,
   DataTable,
   Drawer,
@@ -44,6 +45,7 @@ import {
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
 import { ClientLookup } from '../../components/EntityLookups.js';
+import { autoBootstrapWarehouseLayout } from './warehouseBootstrap.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import {
   bulkCreateLocations,
@@ -214,6 +216,9 @@ export function WarehouseDetailPage() {
   const [editLocMaxUnits, setEditLocMaxUnits] = useState('');
   const [editLocMaxWeight, setEditLocMaxWeight] = useState('');
   const [editLocErr, setEditLocErr] = useState<string | null>(null);
+  const [bootstrapping, setBootstrapping] = useState(false);
+  const [selectedLocIds, setSelectedLocIds] = useState<string[]>([]);
+  const [bulkStatusBusy, setBulkStatusBusy] = useState(false);
 
   const loadAll = useCallback(async () => {
     if (!warehouseId) return;
@@ -654,6 +659,26 @@ export function WarehouseDetailPage() {
   ];
 
   const locationColumns: ColumnDef<Location>[] = [
+    ...(canChangeStatus
+      ? [
+          {
+            key: 'select',
+            header: '',
+            render: (r: Location) => (
+              <Checkbox
+                label=""
+                aria-label={`Select ${r.locationCode}`}
+                checked={selectedLocIds.includes(r.id)}
+                onChange={(e) => {
+                  setSelectedLocIds((prev) =>
+                    e.target.checked ? [...prev, r.id] : prev.filter((id) => id !== r.id),
+                  );
+                }}
+              />
+            ),
+          },
+        ]
+      : []),
     { key: 'code', header: 'Location Code', render: (r) => <code>{r.locationCode}</code> },
     { key: 'level', header: 'Level', render: (r) => r.levelType },
     { key: 'type', header: 'Type', render: (r) => r.locationType },
@@ -783,7 +808,37 @@ export function WarehouseDetailPage() {
       warehouseContext={warehouse.code}
       headerActions={
         canWrite ? (
-          <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
+          <div className="wk-wh-actions-bar">
+            {warehouse.status === 'draft' || (readiness && !readiness.canActivate) ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<Sparkles size={14} />}
+                loading={bootstrapping}
+                onClick={async () => {
+                  setBootstrapping(true);
+                  try {
+                    const boot = await autoBootstrapWarehouseLayout(warehouseId, zones, locations);
+                    pushToast({
+                      title: 'Starter layout configured',
+                      description: `Created ${boot.zonesCreated} zone(s) and ${boot.locationsCreated} starter location(s).`,
+                      tone: 'success',
+                    });
+                    await loadAll();
+                  } catch (err) {
+                    pushToast({
+                      title: 'Auto-setup failed',
+                      description: err instanceof Error ? err.message : 'Unable to auto-configure layout.',
+                      tone: 'danger',
+                    });
+                  } finally {
+                    setBootstrapping(false);
+                  }
+                }}
+              >
+                Auto-Setup Layout
+              </Button>
+            ) : null}
             <Button
               variant="secondary"
               size="sm"
@@ -841,9 +896,9 @@ export function WarehouseDetailPage() {
       {labelPreview ? (
         <div style={{ marginTop: 'var(--space-3)' }}>
           <Alert tone="info" title={`Location Label: ${labelPreview.code}`}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap', marginTop: '6px' }}>
+            <div className="wk-wh-label-preview">
               <div
-                style={{ background: '#fff', padding: '8px', border: '1px solid var(--color-border)', borderRadius: '4px' }}
+                className="wk-wh-label-svg"
                 dangerouslySetInnerHTML={{ __html: labelPreview.svg }}
               />
               <Button
@@ -871,6 +926,152 @@ export function WarehouseDetailPage() {
 
       {activeTab === 'locations' ? (
         <>
+          {zones.length > 0 ? (
+            <div className="wk-wh-tree-strip" aria-label="Zone Hierarchy Filter">
+              <button
+                type="button"
+                className={`wk-wh-tree-pill ${locZoneFilter === '' ? 'wk-wh-tree-pill--active' : ''}`}
+                onClick={() => {
+                  setLocZoneFilter('');
+                  setLocPage(1);
+                }}
+              >
+                All Zones ({locTotalItems})
+              </button>
+              {zones.map((z) => (
+                <button
+                  key={z.id}
+                  type="button"
+                  className={`wk-wh-tree-pill ${locZoneFilter === z.id ? 'wk-wh-tree-pill--active' : ''}`}
+                  onClick={() => {
+                    setLocZoneFilter(z.id);
+                    setLocPage(1);
+                  }}
+                >
+                  <span>{z.code}</span>
+                  <span style={{ opacity: 0.7 }}>{z.environmentType}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          {selectedLocIds.length > 0 && canChangeStatus ? (
+            <div className="wk-wh-bulk-bar">
+              <span>
+                <strong>{selectedLocIds.length}</strong> location(s) selected
+              </span>
+              <div className="wk-wh-actions-bar">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={bulkStatusBusy}
+                  onClick={async () => {
+                    setBulkStatusBusy(true);
+                    try {
+                      await Promise.all(
+                        selectedLocIds.map((id) =>
+                          changeLocationStatus(warehouseId, id, {
+                            status: 'active',
+                            reason: 'Bulk activated from WH-01',
+                          }),
+                        ),
+                      );
+                      pushToast({ title: `Activated ${selectedLocIds.length} location(s)`, tone: 'success' });
+                      setSelectedLocIds([]);
+                      await loadAll();
+                    } catch (err) {
+                      pushToast({
+                        title: 'Bulk activation failed',
+                        description: err instanceof Error ? err.message : 'Error updating locations.',
+                        tone: 'danger',
+                      });
+                    } finally {
+                      setBulkStatusBusy(false);
+                    }
+                  }}
+                >
+                  Activate Selected
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={bulkStatusBusy}
+                  onClick={async () => {
+                    setBulkStatusBusy(true);
+                    try {
+                      await Promise.all(
+                        selectedLocIds.map((id) =>
+                          changeLocationStatus(warehouseId, id, {
+                            status: 'blocked',
+                            reason: 'Bulk blocked from WH-01',
+                          }),
+                        ),
+                      );
+                      pushToast({ title: `Blocked ${selectedLocIds.length} location(s)`, tone: 'warning' });
+                      setSelectedLocIds([]);
+                      await loadAll();
+                    } catch (err) {
+                      pushToast({
+                        title: 'Bulk block failed',
+                        description: err instanceof Error ? err.message : 'Error updating locations.',
+                        tone: 'danger',
+                      });
+                    } finally {
+                      setBulkStatusBusy(false);
+                    }
+                  }}
+                >
+                  Block Selected
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={bulkStatusBusy}
+                  onClick={async () => {
+                    setBulkStatusBusy(true);
+                    try {
+                      const labels = await Promise.all(
+                        selectedLocIds.map((id) => getLocationLabel(warehouseId, id)),
+                      );
+                      const win = window.open('', '_blank', 'width=900,height=700');
+                      if (!win) {
+                        pushToast({
+                          title: 'Popup blocked',
+                          description: 'Allow popups to open the batch label print sheet.',
+                          tone: 'warning',
+                        });
+                        return;
+                      }
+                      const cards = labels
+                        .map(
+                          (l) =>
+                            `<div style="border:1px solid #d9d9d9;border-radius:8px;padding:12px;display:inline-flex;flex-direction:column;align-items:center;gap:6px;margin:8px;page-break-inside:avoid;">${l.svgMarkup}<div style="font-family:monospace;font-size:12px;font-weight:700;">${l.location.locationCode}</div></div>`,
+                        )
+                        .join('');
+                      win.document.write(
+                        `<!doctype html><html><head><title>Location Labels (${labels.length})</title></head><body style="font-family:system-ui,sans-serif;padding:16px;"><h2>Location Labels (${labels.length})</h2><div>${cards}</div><script>window.onload=()=>window.print();</script></body></html>`,
+                      );
+                      win.document.close();
+                    } catch (err) {
+                      pushToast({
+                        title: 'Batch label print failed',
+                        description: err instanceof Error ? err.message : 'Unable to generate labels.',
+                        tone: 'danger',
+                      });
+                    } finally {
+                      setBulkStatusBusy(false);
+                    }
+                  }}
+                >
+                  Print Labels
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setSelectedLocIds([])}>
+                  Clear
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
           <TableToolbar
             searchValue={locSearch}
             onSearchChange={(val) => {
@@ -938,40 +1139,72 @@ export function WarehouseDetailPage() {
       ) : null}
 
       {activeTab === 'readiness' && readiness ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)', marginTop: 'var(--space-4)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
-            <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+        <div className="wk-stack-md" style={{ marginTop: 'var(--space-4)' }}>
+          <div className="wk-wh-readiness-bar">
+            <div className="wk-wh-actions-bar">
               <StatusBadge tone={readiness.canActivate ? 'success' : 'danger'}>
                 {readiness.canActivate ? 'Ready for Operations' : `${readiness.blockingCount} Activation Blocker(s)`}
               </StatusBadge>
               <StatusBadge tone="neutral">{`${readiness.warningCount} Warning(s)`}</StatusBadge>
               <StatusBadge tone="neutral">{`${readiness.informationalCount} Info`}</StatusBadge>
             </div>
-            {canChangeStatus && warehouse.status !== 'active' ? (
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={!readiness.canActivate}
-                onClick={async () => {
-                  try {
-                    await changeWarehouseStatus(warehouseId, {
-                      status: 'active',
-                      reason: 'Activated after readiness verification',
-                    });
-                    pushToast({ title: 'Warehouse activated', tone: 'success' });
-                    await loadAll();
-                  } catch (err) {
-                    pushToast({
-                      title: 'Activation blocked',
-                      description: err instanceof Error ? err.message : 'Unable to activate.',
-                      tone: 'danger',
-                    });
-                  }
-                }}
-              >
-                Activate Warehouse
-              </Button>
-            ) : null}
+            <div className="wk-wh-actions-bar">
+              {canWrite && !readiness.canActivate ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<Sparkles size={14} />}
+                  loading={bootstrapping}
+                  onClick={async () => {
+                    setBootstrapping(true);
+                    try {
+                      const boot = await autoBootstrapWarehouseLayout(warehouseId, zones, locations);
+                      pushToast({
+                        title: 'Missing areas auto-created',
+                        description: `Created ${boot.zonesCreated} zone(s) and ${boot.locationsCreated} starter location(s).`,
+                        tone: 'success',
+                      });
+                      await loadAll();
+                    } catch (err) {
+                      pushToast({
+                        title: 'Auto-setup failed',
+                        description: err instanceof Error ? err.message : 'Unable to auto-configure layout.',
+                        tone: 'danger',
+                      });
+                    } finally {
+                      setBootstrapping(false);
+                    }
+                  }}
+                >
+                  Auto-Fix Missing Areas
+                </Button>
+              ) : null}
+              {canChangeStatus && warehouse.status !== 'active' ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={!readiness.canActivate}
+                  onClick={async () => {
+                    try {
+                      await changeWarehouseStatus(warehouseId, {
+                        status: 'active',
+                        reason: 'Activated after readiness verification',
+                      });
+                      pushToast({ title: 'Warehouse activated', tone: 'success' });
+                      await loadAll();
+                    } catch (err) {
+                      pushToast({
+                        title: 'Activation blocked',
+                        description: err instanceof Error ? err.message : 'Unable to activate.',
+                        tone: 'danger',
+                      });
+                    }
+                  }}
+                >
+                  Activate Warehouse
+                </Button>
+              ) : null}
+            </div>
           </div>
           <DataTable
             columns={[
@@ -979,6 +1212,45 @@ export function WarehouseDetailPage() {
               { key: 'category', header: 'Area', render: (r) => r.category },
               { key: 'message', header: 'Finding', render: (r) => r.message },
               { key: 'fix', header: 'Recommended Action', render: (r) => r.recommendedCorrection },
+              ...(canWrite
+                ? [
+                    {
+                      key: 'action',
+                      header: 'Fix',
+                      render: (r: WarehouseReadinessReport['issues'][number]) => (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            const txt = `${r.code} ${r.category} ${r.message}`.toLowerCase();
+                            if (txt.includes('zone')) {
+                              setZoneDrawerOpen(true);
+                            } else if (txt.includes('dock')) {
+                              setLocType('dock');
+                              setLocDrawerOpen(true);
+                            } else if (txt.includes('staging')) {
+                              setLocType('staging');
+                              setLocDrawerOpen(true);
+                            } else if (txt.includes('receiv')) {
+                              setLocType('receiving');
+                              setLocDrawerOpen(true);
+                            } else if (txt.includes('quarantine')) {
+                              setLocType('quarantine');
+                              setLocDrawerOpen(true);
+                            } else if (txt.includes('dispatch')) {
+                              setLocType('dispatch');
+                              setLocDrawerOpen(true);
+                            } else {
+                              setBulkOpen(true);
+                            }
+                          }}
+                        >
+                          Fix Now
+                        </Button>
+                      ),
+                    },
+                  ]
+                : []),
             ]}
             rows={readiness.issues}
             getRowKey={(r) => r.code}

@@ -45,6 +45,7 @@ export async function listWarehouses(
     search: query.search,
     status: query.status,
     warehouseType: query.warehouseType,
+    clientId: query.clientId,
   });
   return apiFetch(`/api/v1/warehouses${qs}`);
 }

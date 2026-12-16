@@ -28,6 +28,7 @@ import {
   type ColumnDef,
 } from '@ops/ui';
 import { useAuth } from '../../app/AuthContext.js';
+import { useSyncedClientFilter } from '../../app/ClientContext.js';
 import { useSyncedWarehouseFilter } from '../../app/WarehouseContext.js';
 import { AppShell } from '../../layouts/AppShell.js';
 import { ApiClientError } from '../../services/apiClient.js';
@@ -81,7 +82,7 @@ export function PutawayWorkspacePage() {
   const [tasksError, setTasksError] = useState<string | null>(null);
 
   // Task queue filters (strictly matching PutawayTaskListQuerySchema)
-  const [clientFilter, setClientFilter] = useState('');
+  const { clientFilter, setClientFilter } = useSyncedClientFilter();
   const [statusFilter, setStatusFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
   const [myTasksOnly, setMyTasksOnly] = useState(false);
@@ -117,12 +118,15 @@ export function PutawayWorkspacePage() {
 
   const loadReferenceData = useCallback(async () => {
     try {
-      const clRes = await listClients({ pageSize: 100 });
+      const clRes = await listClients({
+        pageSize: 100,
+        ...(warehouseFilter ? { warehouseId: warehouseFilter } : {}),
+      });
       setClients(clRes.items);
     } catch {
       // Non-fatal; primary list calls surface authoritative errors
     }
-  }, []);
+  }, [warehouseFilter]);
 
   const loadTasks = useCallback(async () => {
     setTasksLoading(true);

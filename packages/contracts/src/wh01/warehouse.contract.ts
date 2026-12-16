@@ -159,6 +159,7 @@ export const WarehouseListQuerySchema = PaginationQuerySchema.extend({
   search: z.string().trim().max(100).optional(),
   status: WarehouseStatusSchema.optional(),
   warehouseType: WarehouseTypeSchema.optional(),
+  clientId: UuidSchema.optional(),
 });
 export type WarehouseListQuery = z.infer<typeof WarehouseListQuerySchema>;
 
